@@ -1,0 +1,339 @@
+#include "transport/tcp_metric_publisher.h"
+
+#include <algorithm>
+#include <cerrno>
+#include <chrono>
+#include <cstdint>
+#include <cstring>
+#include <iomanip>
+#include <sstream>
+#include <string>
+#include <utility>
+
+#include <fcntl.h>
+#include <netdb.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+namespace
+{
+constexpr int socket_timeout_ms = 1000;
+
+bool set_nonblocking(int fd)
+{
+    const int flags = fcntl(fd, F_GETFL, 0);
+    return flags != -1 && fcntl(fd, F_SETFL, flags | O_NONBLOCK) != -1;
+}
+
+bool wait_for_socket_event(int fd, short events, int timeout_ms)
+{
+    pollfd descriptor{};
+    descriptor.fd = fd;
+    descriptor.events = events;
+    const auto deadline = std::chrono::steady_clock::now() +
+                          std::chrono::milliseconds(timeout_ms);
+
+    while (true) {
+        const auto now = std::chrono::steady_clock::now();
+        if (now >= deadline) {
+            return false;
+        }
+        const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
+            deadline - now);
+        const int remaining_ms = static_cast<int>(
+            std::max<std::int64_t>(1, remaining.count()));
+        const int result = poll(&descriptor, 1, remaining_ms);
+        if (result > 0) {
+            return (descriptor.revents & events) != 0 &&
+                   (descriptor.revents & (POLLERR | POLLHUP | POLLNVAL)) == 0;
+        }
+        if (result == 0) {
+            return false;
+        }
+        if (errno != EINTR) {
+            return false;
+        }
+    }
+}
+
+std::string json_escape(const std::string& value)
+{
+    std::ostringstream escaped;
+    for (const char character : value) {
+        if (character == '"' || character == '\\') {
+            escaped << '\\';
+        }
+        escaped << character;
+    }
+    return escaped.str();
+}
+
+std::int64_t timestamp_to_milliseconds(const Metric& metric)
+{
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+               metric.captured_at.time_since_epoch())
+        .count();
+}
+
+const char* metric_type_name(MetricType type)
+{
+    switch (type) {
+    case MetricType::Cpu:
+        return "cpu";
+    case MetricType::Memory:
+        return "memory";
+    case MetricType::Disk:
+        return "disk";
+    case MetricType::Network:
+        return "network";
+    case MetricType::Process:
+        return "process";
+    case MetricType::SchedulerStats:
+        return "scheduler_stats";
+    case MetricType::TcpRetransmitStats:
+        return "tcp_retransmit_stats";
+    case MetricType::BlockIOStats:
+        return "block_io_stats";
+    }
+    return "unknown";
+}
+
+std::string metric_to_json(const Metric& metric)
+{
+    std::ostringstream json;
+    json << std::setprecision(15);
+    json << "{\"type\":\"" << metric_type_name(metric.type)
+         << "\",\"timestamp\":" << timestamp_to_milliseconds(metric)
+         << ",\"available\":" << (metric.available ? "true" : "false");
+
+    if (!metric.available) {
+        json << '}';
+        return json.str();
+    }
+
+    switch (metric.type) {
+    case MetricType::Cpu: {
+        const CpuMetrics& cpu = std::get<CpuMetrics>(metric.value);
+        json << ",\"usage_percent\":" << cpu.usage_percent
+             << ",\"user\":" << cpu.user
+             << ",\"nice\":" << cpu.nice
+             << ",\"system\":" << cpu.system
+             << ",\"idle\":" << cpu.idle
+             << ",\"iowait\":" << cpu.iowait
+             << ",\"irq\":" << cpu.irq
+             << ",\"softirq\":" << cpu.softirq;
+        break;
+    }
+    case MetricType::Memory: {
+        const MemoryMetrics& memory = std::get<MemoryMetrics>(metric.value);
+        json << ",\"total_kb\":" << memory.total_kb
+             << ",\"available_kb\":" << memory.available_kb
+             << ",\"free_kb\":" << memory.free_kb;
+        break;
+    }
+    case MetricType::Disk: {
+        const auto& disks = std::get<std::vector<DiskMetrics>>(metric.value);
+        json << ",\"devices\":[";
+        for (std::size_t index = 0; index < disks.size(); ++index) {
+            const DiskMetrics& disk = disks[index];
+            if (index != 0) {
+                json << ',';
+            }
+            json << "{\"device\":\"" << json_escape(disk.device)
+                 << "\",\"read_operations\":" << disk.read_operations
+                 << ",\"write_operations\":" << disk.write_operations
+                 << ",\"read_bytes\":" << disk.read_bytes
+                 << ",\"write_bytes\":" << disk.write_bytes << '}';
+        }
+        json << ']';
+        break;
+    }
+    case MetricType::Network: {
+        const auto& networks = std::get<std::vector<NetworkInterfaceMetrics>>(metric.value);
+        json << ",\"interfaces\":[";
+        for (std::size_t index = 0; index < networks.size(); ++index) {
+            const NetworkInterfaceMetrics& network = networks[index];
+            if (index != 0) {
+                json << ',';
+            }
+            json << "{\"name\":\"" << json_escape(network.interface_name)
+                 << "\",\"rx_bytes\":" << network.rx_bytes
+                 << ",\"tx_bytes\":" << network.tx_bytes
+                 << ",\"rx_packets\":" << network.rx_packets
+                 << ",\"tx_packets\":" << network.tx_packets << '}';
+        }
+        json << ']';
+        break;
+    }
+    case MetricType::Process: {
+        const ProcessMetrics& process = std::get<ProcessMetrics>(metric.value);
+        json << ",\"pid\":" << process.pid
+             << ",\"cpu_time_ticks\":" << process.cpu_time_ticks
+             << ",\"cpu_time_seconds\":" << process.cpu_time_seconds
+             << ",\"rss_kb\":" << process.rss_kb
+             << ",\"thread_count\":" << process.thread_count;
+        break;
+    }
+    case MetricType::SchedulerStats: {
+        const SchedulerStats& scheduler = std::get<SchedulerStats>(metric.value);
+        json << ",\"cpu\":" << scheduler.cpu
+             << ",\"context_switch_count\":"
+             << scheduler.context_switch_count;
+        break;
+    }
+    case MetricType::TcpRetransmitStats: {
+        const TcpRetransmitStats& tcp =
+            std::get<TcpRetransmitStats>(metric.value);
+        json << ",\"cpu\":" << tcp.cpu
+             << ",\"retransmit_count\":" << tcp.retransmit_count;
+        break;
+    }
+    case MetricType::BlockIOStats: {
+        const BlockIOStats& block_io = std::get<BlockIOStats>(metric.value);
+        json << ",\"io_count\":" << block_io.io_count
+             << ",\"avg_latency_us\":" << block_io.avg_latency_us
+             << ",\"max_latency_us\":" << block_io.max_latency_us;
+        break;
+    }
+    }
+
+    json << '}';
+    return json.str();
+}
+} // namespace
+
+TcpMetricPublisher::TcpMetricPublisher(std::string server_host, std::uint16_t server_port)
+    : server_host_(std::move(server_host))
+    , server_port_(server_port)
+{
+}
+
+TcpMetricPublisher::~TcpMetricPublisher()
+{
+    close_connection();
+}
+
+bool TcpMetricPublisher::publish(const std::vector<Metric>& metrics)
+{
+    std::string payload;
+    for (const Metric& metric : metrics) {
+        payload += metric_to_json(metric);
+        payload += '\n';
+    }
+
+    if (payload.empty()) {
+        return true;
+    }
+
+    if (!connect_if_needed() || !send_all(payload)) {
+        close_connection();
+        return false;
+    }
+    return true;
+}
+
+bool TcpMetricPublisher::connect_if_needed()
+{
+    if (socket_fd_ != -1) {
+        return true;
+    }
+
+    addrinfo hints{};
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+
+    addrinfo* addresses = nullptr;
+    const std::string port = std::to_string(server_port_);
+    if (getaddrinfo(server_host_.c_str(), port.c_str(), &hints, &addresses) != 0) {
+        ++tcp_connect_failed_count_;
+        return false;
+    }
+
+    for (addrinfo* address = addresses; address != nullptr; address = address->ai_next) {
+        const int fd = socket(address->ai_family, address->ai_socktype, address->ai_protocol);
+        if (fd == -1 || !set_nonblocking(fd)) {
+            if (fd != -1) {
+                close(fd);
+            }
+            continue;
+        }
+
+        const int connect_result = connect(fd, address->ai_addr, address->ai_addrlen);
+        if (connect_result == 0) {
+            socket_fd_ = fd;
+            break;
+        }
+
+        if (connect_result == -1 && errno == EINPROGRESS &&
+            wait_for_socket_event(fd, POLLOUT, socket_timeout_ms)) {
+            int socket_error = 0;
+            socklen_t error_size = sizeof(socket_error);
+            if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &socket_error, &error_size) == 0 &&
+                socket_error == 0) {
+                socket_fd_ = fd;
+                break;
+            }
+        }
+        close(fd);
+    }
+
+    freeaddrinfo(addresses);
+    if (socket_fd_ == -1) {
+        ++tcp_connect_failed_count_;
+    }
+    return socket_fd_ != -1;
+}
+
+bool TcpMetricPublisher::send_all(const std::string& data)
+{
+    std::size_t sent = 0;
+    const auto deadline = std::chrono::steady_clock::now() +
+                          std::chrono::milliseconds(socket_timeout_ms);
+    while (sent < data.size()) {
+        const ssize_t result = send(socket_fd_,
+                                    data.data() + sent,
+                                    data.size() - sent,
+                                    MSG_NOSIGNAL);
+        if (result > 0) {
+            sent += static_cast<std::size_t>(result);
+            continue;
+        }
+        if (result == -1 && errno == EINTR) {
+            continue;
+        }
+        if (result == -1 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+            const auto now = std::chrono::steady_clock::now();
+            if (now < deadline) {
+                const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
+                    deadline - now);
+                const int remaining_ms = static_cast<int>(
+                    std::max<std::int64_t>(1, remaining.count()));
+                if (wait_for_socket_event(socket_fd_, POLLOUT, remaining_ms)) {
+                    continue;
+                }
+            }
+        }
+        ++tcp_send_failed_count_;
+        return false;
+    }
+    return true;
+}
+
+std::size_t TcpMetricPublisher::tcp_connect_failed_count() const
+{
+    return tcp_connect_failed_count_;
+}
+
+std::size_t TcpMetricPublisher::tcp_send_failed_count() const
+{
+    return tcp_send_failed_count_;
+}
+
+void TcpMetricPublisher::close_connection()
+{
+    if (socket_fd_ != -1) {
+        close(socket_fd_);
+        socket_fd_ = -1;
+    }
+}

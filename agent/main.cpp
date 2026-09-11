@@ -1,0 +1,195 @@
+#include "agent/collector_manager.h"
+#include "aggregate/metrics_aggregator.h"
+#include "ebpf/block_io_bpf.h"
+#include "ebpf/scheduler/scheduler_bpf.h"
+#include "ebpf/tcp_retransmit_bpf.h"
+#include "event/event_loop.h"
+#include "metric/metric.h"
+#include "queue/bounded_queue.h"
+#include "transport/tcp_metric_publisher.h"
+
+#include <cerrno>
+#include <csignal>
+#include <cstdint>
+#include <cstdlib>
+#include <iostream>
+#include <limits>
+#include <stdexcept>
+#include <string>
+#include <unistd.h>
+
+namespace
+{
+volatile sig_atomic_t stop_event_fd = -1;
+
+void handle_shutdown_signal(int)
+{
+    const int fd = static_cast<int>(stop_event_fd);
+    if (fd < 0) {
+        return;
+    }
+
+    const std::uint64_t value = 1;
+    write(fd, &value, sizeof(value));
+}
+
+void install_shutdown_handlers()
+{
+    struct sigaction action {};
+    action.sa_handler = handle_shutdown_signal;
+    sigemptyset(&action.sa_mask);
+
+    if (sigaction(SIGINT, &action, nullptr) == -1 ||
+        sigaction(SIGTERM, &action, nullptr) == -1) {
+        throw std::runtime_error("Unable to install shutdown signal handlers");
+    }
+}
+
+struct Options
+{
+    bool show_process{false};
+    pid_t pid{0};
+};
+
+bool parse_options(int argc, char* argv[], Options& options)
+{
+    if (argc == 1) {
+        return true;
+    }
+
+    if (argc != 3 || std::string(argv[1]) != "--pid") {
+        return false;
+    }
+
+    char* end = nullptr;
+    errno = 0;
+    const long parsed_pid = std::strtol(argv[2], &end, 10);
+    if (errno != 0 || end == argv[2] || *end != '\0' || parsed_pid <= 0 ||
+        parsed_pid > std::numeric_limits<pid_t>::max()) {
+        return false;
+    }
+
+    options.show_process = true;
+    options.pid = static_cast<pid_t>(parsed_pid);
+    return true;
+}
+
+} // namespace
+
+int main(int argc, char* argv[])
+{
+    Options options;
+    if (!parse_options(argc, argv, options)) {
+        std::cerr << "Usage: " << argv[0] << " [--pid PID]" << std::endl;
+        return 1;
+    }
+
+    BoundedQueue<Metric> metric_queue(32);
+    CollectorManager collector_manager(metric_queue, options.pid, options.show_process);
+    TcpMetricPublisher metric_publisher(LINUX_OBSERVER_TCP_SERVER_HOST,
+                                        LINUX_OBSERVER_TCP_SERVER_PORT);
+    MetricsAggregator aggregator(metric_queue, &metric_publisher);
+
+    try {
+        EventLoop event_loop;
+        SchedulerBpf scheduler_bpf(metric_queue);
+        TcpRetransmitBpf tcp_retransmit_bpf(metric_queue);
+        BlockIOBpf block_io_bpf(metric_queue);
+
+        bool scheduler_bpf_started = false;
+        bool tcp_retransmit_bpf_started = false;
+        bool block_io_bpf_started = false;
+        try {
+            scheduler_bpf.start(LINUX_OBSERVER_SCHED_BPF_OBJECT_PATH);
+            scheduler_bpf_started = true;
+            std::cout << "Scheduler eBPF attached to tracepoint/sched/sched_switch"
+                      << std::endl;
+        } catch (const std::exception& exception) {
+            std::cerr << "Scheduler eBPF disabled: " << exception.what() << std::endl;
+        }
+        try {
+            tcp_retransmit_bpf.start(LINUX_OBSERVER_TCP_RETRANSMIT_BPF_OBJECT_PATH);
+            tcp_retransmit_bpf_started = true;
+            std::cout << "TCP retransmit eBPF attached to "
+                         "tracepoint/tcp/tcp_retransmit_skb"
+                      << std::endl;
+        } catch (const std::exception& exception) {
+            std::cerr << "TCP retransmit eBPF disabled: " << exception.what() << std::endl;
+        }
+        try {
+            block_io_bpf.start(LINUX_OBSERVER_BLOCK_IO_BPF_OBJECT_PATH);
+            block_io_bpf_started = true;
+            std::cout << "Block IO eBPF attached to block_rq_issue/block_rq_complete"
+                      << std::endl;
+        } catch (const std::exception& exception) {
+            std::cerr << "Block IO eBPF disabled: " << exception.what() << std::endl;
+        }
+
+        stop_event_fd = event_loop.stop_event_fd();
+        install_shutdown_handlers();
+
+        collector_manager.prime_cpu_sample();
+        event_loop.run([&]() {
+            collector_manager.collect();
+            if (scheduler_bpf_started) {
+                scheduler_bpf.collect();
+            }
+            if (tcp_retransmit_bpf_started) {
+                tcp_retransmit_bpf.collect();
+            }
+            if (block_io_bpf_started) {
+                block_io_bpf.collect();
+            }
+            aggregator.flush();
+        });
+
+        metric_queue.shutdown();
+        aggregator.flush();
+        if (scheduler_bpf_started) {
+            std::cout << "Scheduler eBPF stats: dropped_metrics="
+                      << scheduler_bpf.dropped_metric_count()
+                      << ", map_read_errors=" << scheduler_bpf.map_read_error_count()
+                      << std::endl;
+        }
+        if (tcp_retransmit_bpf_started) {
+            std::cout << "TCP retransmit eBPF stats: dropped_metrics="
+                      << tcp_retransmit_bpf.dropped_metric_count()
+                      << ", map_read_errors=" << tcp_retransmit_bpf.map_read_error_count()
+                      << std::endl;
+        }
+        if (block_io_bpf_started) {
+            std::cout << "Block IO eBPF stats: dropped_metrics="
+                      << block_io_bpf.dropped_metric_count()
+                      << ", map_read_errors=" << block_io_bpf.map_read_error_count()
+                      << std::endl;
+            BlockIODiagnosticStats diagnostics;
+            if (block_io_bpf.read_diagnostics(diagnostics)) {
+                std::cout << "Block IO diagnostics: block_unmatched_complete_count="
+                          << diagnostics.block_unmatched_complete_count
+                          << ", block_start_map_update_fail_count="
+                          << diagnostics.block_start_map_update_fail_count
+                          << ", block_start_map_full_count="
+                          << diagnostics.block_start_map_full_count
+                          << ", issue_success_count="
+                          << diagnostics.issue_success_count
+                          << ", complete_lookup_success_count="
+                          << diagnostics.complete_lookup_success_count
+                          << ", complete_lookup_fail_count="
+                          << diagnostics.complete_lookup_fail_count
+                          << std::endl;
+            }
+        }
+        std::cout << "TCP publisher stats: connect_failed="
+                  << metric_publisher.tcp_connect_failed_count()
+                  << ", send_failed=" << metric_publisher.tcp_send_failed_count()
+                  << std::endl;
+        stop_event_fd = -1;
+    } catch (const std::exception& exception) {
+        metric_queue.shutdown();
+        stop_event_fd = -1;
+        std::cerr << "observer failed: " << exception.what() << std::endl;
+        return 1;
+    }
+
+    return 0;
+}
