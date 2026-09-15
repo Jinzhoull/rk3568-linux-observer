@@ -17,6 +17,7 @@ extern "C" int bpf_map_lookup_elem(int fd, const void* key, void* value);
 
 namespace
 {
+// BPF map/program 加载通常需要提高 memlock 限制。
 void raise_memlock_limit()
 {
     const rlimit limit{RLIM_INFINITY, RLIM_INFINITY};
@@ -45,6 +46,7 @@ SchedulerBpf::~SchedulerBpf()
 
 void SchedulerBpf::start(const std::string& object_path)
 {
+    // 启动顺序是 open → load → attach → 查找 map → 建立快照基线。
     if (object_ != nullptr) {
         throw std::logic_error("Scheduler eBPF loader has already been started");
     }
@@ -102,6 +104,7 @@ void SchedulerBpf::start(const std::string& object_path)
 
 bool SchedulerBpf::collect()
 {
+    // map 保存生命周期累计值，这里只把本周期增量转换成 Metric。
     if (counts_map_fd_ < 0) {
         ++map_read_error_count_;
         return false;
@@ -146,6 +149,7 @@ std::size_t SchedulerBpf::map_read_error_count() const
 
 bool SchedulerBpf::read_counts(std::vector<std::uint64_t>& counts)
 {
+    // libbpf 返回的 PERCPU ARRAY 数据按可能 CPU 顺序连续存放。
     counts.assign(previous_counts_.size(), 0);
     const std::uint32_t key = 0;
     if (bpf_map_lookup_elem(counts_map_fd_, &key, counts.data()) != 0) {
@@ -169,6 +173,7 @@ void SchedulerBpf::enqueue_stats(
 
 void SchedulerBpf::cleanup()
 {
+    // 先销毁 tracepoint link，再关闭 object，确保程序先卸载。
     if (link_ != nullptr) {
         bpf_link__destroy(link_);
         link_ = nullptr;

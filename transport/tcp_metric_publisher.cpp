@@ -18,8 +18,10 @@
 
 namespace
 {
+// 单次连接或发送等待最多 1 秒，避免阻塞 EventLoop。
 constexpr int socket_timeout_ms = 1000;
 
+// 将 socket 置为非阻塞，connect/send 均由 poll 配合完成。
 bool set_nonblocking(int fd)
 {
     const int flags = fcntl(fd, F_GETFL, 0);
@@ -28,6 +30,7 @@ bool set_nonblocking(int fd)
 
 bool wait_for_socket_event(int fd, short events, int timeout_ms)
 {
+    // 以绝对 deadline 处理 EINTR，保证总等待时间不超过上限。
     pollfd descriptor{};
     descriptor.fd = fd;
     descriptor.events = events;
@@ -59,6 +62,7 @@ bool wait_for_socket_event(int fd, short events, int timeout_ms)
 
 std::string json_escape(const std::string& value)
 {
+    // 当前指标字符串只需转义 JSON 的引号和反斜杠。
     std::ostringstream escaped;
     for (const char character : value) {
         if (character == '"' || character == '\\') {
@@ -78,6 +82,7 @@ std::int64_t timestamp_to_milliseconds(const Metric& metric)
 
 const char* metric_type_name(MetricType type)
 {
+    // MetricType 到协议 type 字段的稳定映射。
     switch (type) {
     case MetricType::Cpu:
         return "cpu";
@@ -101,6 +106,7 @@ const char* metric_type_name(MetricType type)
 
 std::string metric_to_json(const Metric& metric)
 {
+    // 保持一条 Metric 对应一行 JSON，便于 receiver 按换行拆包。
     std::ostringstream json;
     json << std::setprecision(15);
     json << "{\"type\":\"" << metric_type_name(metric.type)
@@ -216,6 +222,7 @@ TcpMetricPublisher::~TcpMetricPublisher()
 
 bool TcpMetricPublisher::publish(const std::vector<Metric>& metrics)
 {
+    // 先在用户态组包，再进行一次连接和尽可能完整的发送。
     std::string payload;
     for (const Metric& metric : metrics) {
         payload += metric_to_json(metric);
@@ -235,6 +242,7 @@ bool TcpMetricPublisher::publish(const std::vector<Metric>& metrics)
 
 bool TcpMetricPublisher::connect_if_needed()
 {
+    // 断线后下一批数据会重新解析地址并尝试连接，实现自动恢复。
     if (socket_fd_ != -1) {
         return true;
     }
@@ -332,6 +340,7 @@ std::size_t TcpMetricPublisher::tcp_send_failed_count() const
 
 void TcpMetricPublisher::close_connection()
 {
+    // 发送或连接失败时丢弃旧 fd，避免复用已断开的连接。
     if (socket_fd_ != -1) {
         close(socket_fd_);
         socket_fd_ = -1;

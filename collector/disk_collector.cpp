@@ -7,6 +7,8 @@
 
 void DiskCollector::collect()
 {
+    // diskstats 的读写计数是自启动以来的累计值；这里保留原始快照，
+    // previous_metrics_ 为后续计算周期增量预留。
     std::ifstream diskstats_file("/proc/diskstats");
     std::vector<DiskMetrics> sample;
     std::string line;
@@ -32,6 +34,7 @@ void DiskCollector::collect()
             continue;
         }
 
+        // Linux block 层统计扇区通常为 512 字节，转换后便于统一上报。
         constexpr unsigned long long bytes_per_sector = 512;
         metrics.read_bytes = sectors_read * bytes_per_sector;
         metrics.write_bytes = sectors_written * bytes_per_sector;

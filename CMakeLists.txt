@@ -1,7 +1,9 @@
 cmake_minimum_required(VERSION 3.16)
 
+# 主工程同时生成 ARM64 observer 和三个独立的 eBPF ELF object。
 project(linux_observer VERSION 0.1.0 LANGUAGES CXX)
 
+# 运行时地址及 BPF object 路径均可通过 -D 参数覆盖，便于部署到不同板卡。
 set(LINUX_OBSERVER_TCP_SERVER_HOST "127.0.0.1" CACHE STRING
     "TCP metric receiver host used by observer")
 set(LINUX_OBSERVER_TCP_SERVER_PORT "5000" CACHE STRING
@@ -30,6 +32,7 @@ foreach(required_path
     endif()
 endforeach()
 
+# 所有用户态目标统一使用 C++17，关闭编译器私有扩展以保持可移植性。
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -37,6 +40,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 find_program(CLANG_EXECUTABLE NAMES clang REQUIRED)
 
 if(CMAKE_CROSSCOMPILING)
+    # 交叉编译时不能链接主机 libbpf，显式指向 ARM64 依赖根目录。
     set(LIBBPF_INCLUDE_DIRS "${RK3568_ARM64_BPF_DEPS_ROOT}/usr/include")
     set(RK3568_ARM64_LIBRARY_DIR
         "${RK3568_ARM64_BPF_DEPS_ROOT}/usr/lib/aarch64-linux-gnu")
@@ -47,6 +51,7 @@ if(CMAKE_CROSSCOMPILING)
         endif()
     endforeach()
 else()
+    # 本机编译主要用于 Ubuntu receiver 或开发机验证。
     find_package(PkgConfig REQUIRED)
     pkg_check_modules(LIBBPF REQUIRED IMPORTED_TARGET libbpf)
 endif()
@@ -77,6 +82,7 @@ add_custom_command(
     VERBATIM
 )
 
+# 三个 BPF target 作为 observer 的构建依赖，确保部署产物版本一致。
 add_custom_target(sched_switch_bpf ALL DEPENDS ${SCHED_BPF_OBJECT})
 
 set(TCP_RETRANSMIT_BPF_SOURCE
@@ -153,6 +159,7 @@ add_executable(observer
     transport/tcp_metric_publisher.cpp
 )
 
+# observer 启动时按默认文件名查找同目录中的 BPF object。
 add_dependencies(observer sched_switch_bpf tcp_retransmit_bpf block_io_bpf)
 
 target_include_directories(observer

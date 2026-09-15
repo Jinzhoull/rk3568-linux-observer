@@ -7,6 +7,7 @@
 #include <stdexcept>
 #include <utility>
 
+// push 的结果用于区分成功、容量丢弃和 shutdown 后拒绝。
 enum class PushResult
 {
     Pushed,
@@ -18,6 +19,7 @@ template <typename T>
 class BoundedQueue
 {
 public:
+    // capacity 是硬上限；容量为零通常意味着调用方配置错误。
     explicit BoundedQueue(std::size_t capacity)
         : capacity_(capacity)
     {
@@ -26,7 +28,7 @@ public:
         }
     }
 
-    // Non-blocking producer policy: when full, discard the newest item.
+    // 非阻塞生产策略：队列满时丢弃最新 item，保证 EventLoop 不被消费者拖住。
     PushResult push(T item)
     {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -54,7 +56,7 @@ public:
         return true;
     }
 
-    // Returns false when shutdown has completed and no queued item remains.
+    // 阻塞读取；shutdown 后且队列已排空时返回 false，供消费者安全退出。
     bool wait_and_pop(T& item)
     {
         std::unique_lock<std::mutex> lock(mutex_);
@@ -68,6 +70,7 @@ public:
         return true;
     }
 
+    // 队列关闭后禁止新数据，并唤醒所有等待的消费者。
     void shutdown()
     {
         {

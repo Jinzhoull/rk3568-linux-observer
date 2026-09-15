@@ -12,6 +12,8 @@ ProcessCollector::ProcessCollector(pid_t pid)
 
 void ProcessCollector::collect()
 {
+    // comm 字段可能包含空格和右括号，因此先从行末定位最后一个 ')'，
+    // 再按空白解析其后的固定字段。
     const std::string stat_path = "/proc/" + std::to_string(pid_) + "/stat";
     std::ifstream stat_file(stat_path);
     std::string line;
@@ -62,6 +64,7 @@ void ProcessCollector::collect()
         return;
     }
 
+    // 内核以 tick 和 page 为单位，转换为用户更容易理解的秒和 KiB。
     const long clock_ticks_per_second = sysconf(_SC_CLK_TCK);
     const long page_size_bytes = sysconf(_SC_PAGESIZE);
     if (clock_ticks_per_second <= 0 || page_size_bytes <= 0) {

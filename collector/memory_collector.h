@@ -2,6 +2,7 @@
 
 #include "collector/collector.h"
 
+// /proc/meminfo 中以 KiB 表示的内存容量字段。
 struct MemoryMetrics
 {
     unsigned long long total_kb{0};
@@ -12,9 +13,12 @@ struct MemoryMetrics
 class MemoryCollector : public Collector
 {
 public:
+    // 扫描 /proc/meminfo 并提取所需字段。
     void collect() override;
 
+    // 返回最近一次内存采样。
     const MemoryMetrics& metrics() const;
+    // MemTotal 非零且文件解析成功时返回 true。
     bool is_valid() const;
 
 private:

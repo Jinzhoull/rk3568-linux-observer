@@ -4,7 +4,7 @@
 
 #include "ebpf/block_io_stats.h"
 
-/* RK3568 Linux 5.10.160 tracepoint/block/block_rq_issue layout. */
+/* RK3568 Linux 5.10.160 的 block_rq_issue tracepoint 上下文布局。 */
 struct block_rq_issue_context {
     __u64 common_fields;
     __u32 dev;
@@ -17,7 +17,7 @@ struct block_rq_issue_context {
     __u32 cmd;
 };
 
-/* RK3568 Linux 5.10.160 tracepoint/block/block_rq_complete layout. */
+/* RK3568 Linux 5.10.160 的 block_rq_complete tracepoint 上下文布局。 */
 struct block_rq_complete_context {
     __u64 common_fields;
     __u32 dev;
@@ -29,13 +29,14 @@ struct block_rq_complete_context {
     __u32 cmd;
 };
 
-/* block_rq_issue and block_rq_complete share stable dev/sector fields. */
+/* issue/complete 阶段共享稳定的 dev + sector 关联键。 */
 struct block_key {
     __u32 dev;
     __u64 sector;
 };
 
 struct bpf_map_def SEC("maps") block_io_start_times = {
+    /* 请求开始时间哈希表；complete 时查找并删除对应记录。 */
     .type = BPF_MAP_TYPE_HASH,
     .key_size = sizeof(struct block_key),
     .value_size = sizeof(__u64),
@@ -43,6 +44,7 @@ struct bpf_map_def SEC("maps") block_io_start_times = {
 };
 
 struct bpf_map_def SEC("maps") block_io_stats = {
+    /* 单 key 的 PERCPU 累计完成数和延迟总和。 */
     .type = BPF_MAP_TYPE_PERCPU_ARRAY,
     .key_size = sizeof(__u32),
     .value_size = sizeof(struct block_io_counter_value),
@@ -51,6 +53,7 @@ struct bpf_map_def SEC("maps") block_io_stats = {
 
 /* Reset by user space after each timer-period read. */
 struct bpf_map_def SEC("maps") block_io_interval_max_latency = {
+    /* 用户态每周期读取并清零，用于获得周期最大延迟。 */
     .type = BPF_MAP_TYPE_PERCPU_ARRAY,
     .key_size = sizeof(__u32),
     .value_size = sizeof(__u64),
@@ -58,6 +61,7 @@ struct bpf_map_def SEC("maps") block_io_interval_max_latency = {
 };
 
 struct bpf_map_def SEC("maps") block_io_diagnostics = {
+    /* 仅用于诊断 unmatched、map 满等异常，不参与业务指标。 */
     .type = BPF_MAP_TYPE_PERCPU_ARRAY,
     .key_size = sizeof(__u32),
     .value_size = sizeof(struct block_io_diagnostic_counter_value),
@@ -67,6 +71,7 @@ struct bpf_map_def SEC("maps") block_io_diagnostics = {
 static __always_inline struct block_io_diagnostic_counter_value *
 get_diagnostics(void)
 {
+    /* 诊断 map 只有 key 0；返回当前 CPU 的本地计数槽位。 */
     __u32 key = 0;
 
     return bpf_map_lookup_elem(&block_io_diagnostics, &key);
@@ -90,6 +95,7 @@ static __always_inline void fill_complete_key(
 SEC("tracepoint/block/block_rq_issue")
 int handle_block_rq_issue(struct block_rq_issue_context *context)
 {
+    /* 记录请求进入 block 层的单调时钟时间。 */
     struct block_key request_key = {};
     __u64 start_time_ns = bpf_ktime_get_ns();
     int update_result;
@@ -119,6 +125,7 @@ int handle_block_rq_issue(struct block_rq_issue_context *context)
 SEC("tracepoint/block/block_rq_complete")
 int handle_block_rq_complete(struct block_rq_complete_context *context)
 {
+    /* 查找 issue 时间，计算微秒延迟并更新周期统计。 */
     struct block_io_counter_value *stats;
     struct block_key request_key = {};
     struct block_io_diagnostic_counter_value *diagnostics;

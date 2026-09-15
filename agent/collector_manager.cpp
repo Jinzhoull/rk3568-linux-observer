@@ -13,11 +13,13 @@ CollectorManager::CollectorManager(BoundedQueue<Metric>& metric_queue,
 
 void CollectorManager::prime_cpu_sample()
 {
+    // EventLoop 启动前建立基线，避免首个周期的 CPU 使用率无意义。
     cpu_collector_.collect();
 }
 
 void CollectorManager::collect()
 {
+    // 各 Collector 自己负责读取和解析数据，Manager 只负责编排与封装。
     cpu_collector_.collect();
     memory_collector_.collect();
     disk_collector_.collect();
@@ -43,6 +45,7 @@ std::size_t CollectorManager::dropped_metric_count() const
 
 void CollectorManager::enqueue(Metric metric)
 {
+    // push 不阻塞 EventLoop；队列满时丢弃最新样本并记录次数。
     if (metric_queue_.push(std::move(metric)) == PushResult::DroppedFull) {
         ++dropped_metric_count_;
     }

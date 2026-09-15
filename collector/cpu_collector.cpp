@@ -4,6 +4,7 @@
 #include <sstream>
 #include <string>
 
+// CPU 时间字段是累计值；使用率必须由相邻采样的增量计算。
 namespace
 {
 unsigned long long total_time(const CpuMetrics& metrics)
@@ -20,6 +21,7 @@ unsigned long long idle_time(const CpuMetrics& metrics)
 
 void CpuCollector::collect()
 {
+    // /proc/stat 第一行以“cpu”开头，表示所有逻辑 CPU 的汇总。
     std::ifstream stat_file("/proc/stat");
     std::string line;
 
@@ -39,6 +41,7 @@ void CpuCollector::collect()
         return;
     }
 
+    // 首次采样只建立基线，不输出有意义的使用率。
     if (has_previous_sample_) {
         const unsigned long long total_delta = total_time(sample) - total_time(previous_metrics_);
         const unsigned long long idle_delta = idle_time(sample) - idle_time(previous_metrics_);
@@ -58,6 +61,7 @@ void CpuCollector::collect()
 
 const CpuMetrics& CpuCollector::metrics() const
 {
+    // 返回引用避免每次聚合时复制结构体。
     return metrics_;
 }
 

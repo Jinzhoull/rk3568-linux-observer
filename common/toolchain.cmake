@@ -1,6 +1,7 @@
 set(CMAKE_SYSTEM_NAME Linux)
 set(CMAKE_SYSTEM_PROCESSOR aarch64)
 
+# CMake 的 try_compile 子项目也必须看到这些自定义平台变量。
 # Keep custom toolchain settings available inside CMake's compiler checks.
 list(APPEND CMAKE_TRY_COMPILE_PLATFORM_VARIABLES
     RK3568_TOOLCHAIN_ROOT
@@ -21,6 +22,7 @@ if(NOT RK3568_TOOLCHAIN_ROOT)
         "-DRK3568_TOOLCHAIN_ROOT=<path> or the matching environment variable.")
 endif()
 
+# 工具链前缀和 sysroot 均可覆盖，避免绑定某一位开发者的本地目录。
 set(CMAKE_C_COMPILER
     "${RK3568_TOOLCHAIN_ROOT}/bin/${RK3568_TOOLCHAIN_PREFIX}-gcc")
 set(CMAKE_CXX_COMPILER

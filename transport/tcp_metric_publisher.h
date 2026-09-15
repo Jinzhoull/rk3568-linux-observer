@@ -6,18 +6,23 @@
 #include <cstdint>
 #include <string>
 
+// 基于非阻塞 TCP 的 JSON 指标发布器。
 class TcpMetricPublisher : public MetricPublisher
 {
 public:
+    // 保存目标地址；真正的 socket 连接延迟到首次 publish。
     TcpMetricPublisher(std::string server_host, std::uint16_t server_port);
     ~TcpMetricPublisher() override;
 
     TcpMetricPublisher(const TcpMetricPublisher&) = delete;
     TcpMetricPublisher& operator=(const TcpMetricPublisher&) = delete;
 
+    // 将一批 Metric 编码为换行分隔 JSON 并发送。
     bool publish(const std::vector<Metric>& metrics) override;
 
+    // 诊断连接阶段失败次数。
     std::size_t tcp_connect_failed_count() const;
+    // 诊断发送阶段失败次数。
     std::size_t tcp_send_failed_count() const;
 
 private:

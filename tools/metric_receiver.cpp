@@ -11,6 +11,7 @@
 
 namespace
 {
+// receiver 使用信号标志让 accept/recv 循环在 Ctrl+C 后自然返回。
 volatile sig_atomic_t stop_requested = 0;
 
 void handle_shutdown_signal(int)
@@ -20,6 +21,7 @@ void handle_shutdown_signal(int)
 
 int create_listen_socket(const char* port)
 {
+    // 通过 getaddrinfo 同时兼容 IPv4/IPv6，并允许端口由命令行指定。
     addrinfo hints{};
     hints.ai_family = AF_UNSPEC;
     hints.ai_socktype = SOCK_STREAM;
@@ -52,6 +54,7 @@ int create_listen_socket(const char* port)
 
 void receive_client(int client_fd)
 {
+    // TCP 没有消息边界，因此先累积字节，再按换行拆出完整 JSON。
     std::string pending;
     char buffer[1024];
 
@@ -79,6 +82,7 @@ void receive_client(int client_fd)
 
 int main(int argc, char* argv[])
 {
+    // 这是一个轻量调试接收端：每次只服务一个 Agent 连接并打印原始 JSON。
     if (argc > 2) {
         std::cerr << "Usage: " << argv[0] << " [port]" << std::endl;
         return 1;

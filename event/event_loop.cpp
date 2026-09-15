@@ -14,9 +14,11 @@
 
 namespace
 {
+// 内部 token 与外部 fd token 分开，避免回调表查找系统 timer/stop 事件。
 constexpr std::uint64_t timer_event_token = 1;
 constexpr std::uint64_t stop_event_token = 2;
 
+// 统一设置 EPOLLIN 监听并写入自定义 token。
 void add_to_epoll(int epoll_fd, int watched_fd, std::uint64_t token)
 {
     epoll_event event{};
@@ -30,6 +32,7 @@ void add_to_epoll(int epoll_fd, int watched_fd, std::uint64_t token)
 
 void drain_eventfd(int fd)
 {
+    // eventfd 为非阻塞模式；读空即可清除本轮退出通知。
     std::uint64_t value = 0;
     while (read(fd, &value, sizeof(value)) == sizeof(value)) {
     }
@@ -38,6 +41,7 @@ void drain_eventfd(int fd)
 
 EventLoop::EventLoop()
 {
+    // 构造期间任一步失败都关闭已经创建的 fd，避免资源泄漏。
     epoll_fd_ = epoll_create1(EPOLL_CLOEXEC);
     if (epoll_fd_ == -1) {
         throw std::runtime_error(std::string("epoll_create1 failed: ") + std::strerror(errno));
@@ -79,6 +83,7 @@ EventLoop::EventLoop()
 
 EventLoop::~EventLoop()
 {
+    // 关闭顺序从外部 stop/timer 到 epoll，所有 fd 均支持重复安全判断。
     if (stop_fd_ != -1) {
         close(stop_fd_);
     }
@@ -103,6 +108,7 @@ void EventLoop::add_readable_fd(int fd, std::function<void()> callback)
 
 void EventLoop::run(const std::function<void()>& timer_callback)
 {
+    // epoll_wait 永久阻塞，直到 timerfd、eventfd 或外部可读 fd 就绪。
     epoll_event events[16]{};
 
     while (true) {

@@ -20,6 +20,7 @@
 
 namespace
 {
+// signal handler 不能调用复杂 C++ 逻辑，只向 eventfd 写入一个退出事件。
 volatile sig_atomic_t stop_event_fd = -1;
 
 void handle_shutdown_signal(int)
@@ -35,6 +36,7 @@ void handle_shutdown_signal(int)
 
 void install_shutdown_handlers()
 {
+    // SIGINT（Ctrl+C）和 SIGTERM 共用同一条 EventLoop 退出路径。
     struct sigaction action {};
     action.sa_handler = handle_shutdown_signal;
     sigemptyset(&action.sa_mask);
@@ -47,12 +49,14 @@ void install_shutdown_handlers()
 
 struct Options
 {
+    // 是否在基础系统指标之外采集指定进程。
     bool show_process{false};
     pid_t pid{0};
 };
 
 bool parse_options(int argc, char* argv[], Options& options)
 {
+    // 当前 CLI 有意保持简单：无参数，或严格的 --pid PID 形式。
     if (argc == 1) {
         return true;
     }
@@ -78,6 +82,7 @@ bool parse_options(int argc, char* argv[], Options& options)
 
 int main(int argc, char* argv[])
 {
+    // 主线程拥有 EventLoop、采集器、队列和发布器，按秒顺序执行一个周期。
     Options options;
     if (!parse_options(argc, argv, options)) {
         std::cerr << "Usage: " << argv[0] << " [--pid PID]" << std::endl;
@@ -96,6 +101,7 @@ int main(int argc, char* argv[])
         TcpRetransmitBpf tcp_retransmit_bpf(metric_queue);
         BlockIOBpf block_io_bpf(metric_queue);
 
+        // eBPF 模块逐个尝试启动；任一模块失败只禁用该模块。
         bool scheduler_bpf_started = false;
         bool tcp_retransmit_bpf_started = false;
         bool block_io_bpf_started = false;
@@ -125,11 +131,13 @@ int main(int argc, char* argv[])
             std::cerr << "Block IO eBPF disabled: " << exception.what() << std::endl;
         }
 
+        // 安装 handler 前先发布 eventfd，确保信号可以唤醒阻塞的 epoll_wait。
         stop_event_fd = event_loop.stop_event_fd();
         install_shutdown_handlers();
 
         collector_manager.prime_cpu_sample();
         event_loop.run([&]() {
+            // timerfd 每次到期执行一次完整的采集→入队→聚合/发送流程。
             collector_manager.collect();
             if (scheduler_bpf_started) {
                 scheduler_bpf.collect();

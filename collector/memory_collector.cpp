@@ -5,6 +5,7 @@
 
 void MemoryCollector::collect()
 {
+    // meminfo 每行格式为“字段: 数值 单位”；只提取项目关心的三个字段。
     std::ifstream meminfo_file("/proc/meminfo");
     MemoryMetrics sample;
     std::string key;

@@ -7,6 +7,7 @@
 
 namespace
 {
+// 去除接口名两侧的空白；/proc/net/dev 的冒号前通常带有空格。
 std::string trim(const std::string& value)
 {
     const std::size_t first = value.find_first_not_of(" \t");
@@ -21,6 +22,7 @@ std::string trim(const std::string& value)
 
 void NetworkCollector::collect()
 {
+    // 每个接口一行，冒号左侧是名称，右侧依次为接收和发送统计字段。
     std::ifstream netdev_file("/proc/net/dev");
     std::vector<NetworkInterfaceMetrics> sample;
     std::string line;

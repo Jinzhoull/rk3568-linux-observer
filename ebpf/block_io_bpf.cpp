@@ -22,6 +22,7 @@ extern "C" int bpf_map_update_elem(int fd,
 
 namespace
 {
+// 传统 libbpf 加载前提升锁定内存上限。
 void raise_memlock_limit()
 {
     const rlimit limit{RLIM_INFINITY, RLIM_INFINITY};
@@ -64,6 +65,7 @@ BlockIOBpf::~BlockIOBpf()
 
 void BlockIOBpf::start(const std::string& object_path)
 {
+    // 两个 tracepoint 必须都挂载成功，才能得到完整的 issue/complete 延迟链路。
     if (object_ != nullptr) {
         throw std::logic_error("Block IO eBPF loader has already been started");
     }
@@ -151,6 +153,7 @@ void BlockIOBpf::start(const std::string& object_path)
 
 bool BlockIOBpf::collect()
 {
+    // 累计 map 做差分，周期 max map 则读取后立即清零。
     if (stats_map_fd_ < 0 || interval_max_map_fd_ < 0) {
         ++map_read_error_count_;
         return false;
@@ -209,6 +212,7 @@ std::size_t BlockIOBpf::map_read_error_count() const
 
 bool BlockIOBpf::read_diagnostics(BlockIODiagnosticStats& diagnostics)
 {
+    // 诊断值仅在退出时汇总打印，不进入正常 Metric 数据流。
     if (diagnostics_map_fd_ < 0 || previous_stats_.empty()) {
         ++map_read_error_count_;
         return false;
@@ -241,6 +245,7 @@ bool BlockIOBpf::read_diagnostics(BlockIODiagnosticStats& diagnostics)
 
 bool BlockIOBpf::read_stats(std::vector<BlockIOCounterValue>& stats)
 {
+    // 一次 lookup 取回单 key 的所有 PERCPU 计数槽位。
     stats.assign(previous_stats_.size(), {});
     const std::uint32_t key = 0;
     if (bpf_map_lookup_elem(stats_map_fd_, &key, stats.data()) != 0) {
@@ -252,6 +257,7 @@ bool BlockIOBpf::read_stats(std::vector<BlockIOCounterValue>& stats)
 
 bool BlockIOBpf::read_interval_max_latency(std::uint64_t& max_latency_us)
 {
+    // 周期最大值是各 CPU 槽位中的最大值，而不是累计最大值。
     std::vector<std::uint64_t> per_cpu_max_latency(previous_stats_.size());
     const std::uint32_t key = 0;
     if (bpf_map_lookup_elem(interval_max_map_fd_, &key, per_cpu_max_latency.data()) != 0) {
@@ -268,6 +274,7 @@ bool BlockIOBpf::read_interval_max_latency(std::uint64_t& max_latency_us)
 
 bool BlockIOBpf::reset_interval_max_latency()
 {
+    // 使用全零 PERCPU 数组重置下一个 timer 周期的 max 统计。
     std::vector<std::uint64_t> zero_values(previous_stats_.size(), 0);
     const std::uint32_t key = 0;
     if (bpf_map_update_elem(interval_max_map_fd_,
@@ -282,6 +289,7 @@ bool BlockIOBpf::reset_interval_max_latency()
 
 void BlockIOBpf::cleanup()
 {
+    // 按 link → object 顺序释放两个 tracepoint 及其 BPF object。
     if (complete_link_ != nullptr) {
         bpf_link__destroy(complete_link_);
         complete_link_ = nullptr;

@@ -11,6 +11,7 @@
 struct bpf_link;
 struct bpf_object;
 
+// Block IO eBPF 管理器：关联两个 tracepoint，并周期读取延迟统计 map。
 class BlockIOBpf
 {
 public:
@@ -20,7 +21,9 @@ public:
     BlockIOBpf(const BlockIOBpf&) = delete;
     BlockIOBpf& operator=(const BlockIOBpf&) = delete;
 
+    // 加载 object，挂载 issue/complete 两个 tracepoint 并获取 map fd。
     void start(const std::string& object_path);
+    // 读取累计 IO/延迟及周期最大延迟，生成 BlockIOStats。
     bool collect();
 
     std::size_t dropped_metric_count() const;
@@ -28,9 +31,13 @@ public:
     bool read_diagnostics(BlockIODiagnosticStats& diagnostics);
 
 private:
+    // 读取 PERCPU 累计计数。
     bool read_stats(std::vector<BlockIOCounterValue>& stats);
+    // 读取并汇总本周期最大延迟。
     bool read_interval_max_latency(std::uint64_t& max_latency_us);
+    // 清零周期最大延迟 map，为下一周期重新计数。
     bool reset_interval_max_latency();
+    // 读取 unmatched 和 map 更新失败等诊断计数。
     void cleanup();
 
     BoundedQueue<Metric>& metric_queue_;

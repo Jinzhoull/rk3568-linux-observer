@@ -12,6 +12,7 @@
 struct bpf_link;
 struct bpf_object;
 
+// TCP 重传 eBPF 管理器，按周期把 PERCPU 累计计数转换为 Metric。
 class TcpRetransmitBpf
 {
 public:
@@ -21,14 +22,18 @@ public:
     TcpRetransmitBpf(const TcpRetransmitBpf&) = delete;
     TcpRetransmitBpf& operator=(const TcpRetransmitBpf&) = delete;
 
+    // 加载 object 并挂载 tcp_retransmit_skb tracepoint。
     void start(const std::string& object_path);
+    // 读取并计算每 CPU 及全局的周期重传增量。
     bool collect();
 
     std::size_t dropped_metric_count() const;
     std::size_t map_read_error_count() const;
 
 private:
+    // 读取 map 中所有可能 CPU 的累计槽位。
     bool read_counts(std::vector<std::uint64_t>& counts);
+    // 将一个 CPU 或全局统计封装并入队。
     void enqueue_stats(std::int32_t cpu,
                        std::uint64_t retransmit_count,
                        std::chrono::system_clock::time_point captured_at);

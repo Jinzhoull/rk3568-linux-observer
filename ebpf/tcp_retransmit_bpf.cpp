@@ -17,6 +17,7 @@ extern "C" int bpf_map_lookup_elem(int fd, const void* key, void* value);
 
 namespace
 {
+// 允许 libbpf 创建所需 BPF 对象内存。
 void raise_memlock_limit()
 {
     const rlimit limit{RLIM_INFINITY, RLIM_INFINITY};
@@ -45,6 +46,7 @@ TcpRetransmitBpf::~TcpRetransmitBpf()
 
 void TcpRetransmitBpf::start(const std::string& object_path)
 {
+    // 传统加载流程：打开、验证并加载 object，再挂载 tracepoint。
     if (object_ != nullptr) {
         throw std::logic_error("TCP retransmit eBPF loader has already been started");
     }
@@ -103,6 +105,7 @@ void TcpRetransmitBpf::start(const std::string& object_path)
 
 bool TcpRetransmitBpf::collect()
 {
+    // 只上传当前周期差值，不上传每个原始重传事件。
     if (counts_map_fd_ < 0) {
         ++map_read_error_count_;
         return false;
@@ -147,6 +150,7 @@ std::size_t TcpRetransmitBpf::map_read_error_count() const
 
 bool TcpRetransmitBpf::read_counts(std::vector<std::uint64_t>& counts)
 {
+    // PERCPU ARRAY 的结果由用户态按 CPU 汇总和做差分。
     counts.assign(previous_counts_.size(), 0);
     const std::uint32_t key = 0;
     if (bpf_map_lookup_elem(counts_map_fd_, &key, counts.data()) != 0) {
@@ -170,6 +174,7 @@ void TcpRetransmitBpf::enqueue_stats(
 
 void TcpRetransmitBpf::cleanup()
 {
+    // 释放 link 和 object，避免退出后 tracepoint 仍保留挂载。
     if (link_ != nullptr) {
         bpf_link__destroy(link_);
         link_ = nullptr;

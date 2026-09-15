@@ -7,6 +7,7 @@
 
 namespace
 {
+// 在一个批次中查找指定类型；基础指标每周期至多一条。
 const Metric* find_metric(const std::vector<Metric>& batch, MetricType type)
 {
     for (const Metric& metric : batch) {
@@ -172,6 +173,7 @@ MetricsAggregator::MetricsAggregator(BoundedQueue<Metric>& metric_queue,
 
 void MetricsAggregator::flush()
 {
+    // try_pop 将当前已产生的消息一次性转移到 batch，避免输出过程中持锁。
     std::vector<Metric> batch;
     Metric metric{MetricType::Cpu, CpuMetrics{}, false};
     while (metric_queue_.try_pop(metric)) {

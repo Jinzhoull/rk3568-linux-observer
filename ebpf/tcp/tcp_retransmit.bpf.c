@@ -1,7 +1,7 @@
 #include <linux/bpf.h>
 #include <bpf/bpf_helpers.h>
 
-/* RK3568 Linux 5.10.160 tracepoint/tcp/tcp_retransmit_skb layout. */
+/* RK3568 Linux 5.10.160 的 tcp_retransmit_skb tracepoint 上下文布局。 */
 struct tcp_retransmit_skb_context {
     __u64 common_fields;
     __u64 skbaddr;
@@ -16,6 +16,7 @@ struct tcp_retransmit_skb_context {
 };
 
 struct bpf_map_def SEC("maps") tcp_retransmit_counts = {
+    /* 单 key 的 PERCPU ARRAY，避免高频重传事件争用共享锁。 */
     .type = BPF_MAP_TYPE_PERCPU_ARRAY,
     .key_size = sizeof(__u32),
     .value_size = sizeof(__u64),
@@ -25,6 +26,7 @@ struct bpf_map_def SEC("maps") tcp_retransmit_counts = {
 SEC("tracepoint/tcp/tcp_retransmit_skb")
 int handle_tcp_retransmit(struct tcp_retransmit_skb_context *context)
 {
+    /* 只做 per-CPU 累计，不向用户态发送单次重传事件。 */
     __u32 key = 0;
     __u64 *count;
 
