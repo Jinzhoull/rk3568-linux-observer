@@ -93,9 +93,10 @@ RK3568 Agent
 
 EventLoop → CollectorManager → MetricQueue → Aggregator → TCP Publisher
 
-Ubuntu Analyzer
+Ubuntu Dashboard / metric_receiver
 
-负责接收和分析数据。
+Dashboard 作为 TCP Server 接收数据，通过 PyQt5 展示和固定规则诊断；
+metric_receiver 保留为轻量命令行接收工具。
 
 第一版通信格式：
 
@@ -124,6 +125,14 @@ Block IO：
 
 RK3568 目标内核为 Linux 5.10.160。eBPF 模块采用固定 tracepoint
 格式和传统 libbpf 加载方式，不使用 CO-RE、BTF、`vmlinux.h` 或 skeleton。
+
+### 后续已完成的工程验证
+
+- Scheduler 高频事件已优化为 map 周期统计。
+- TCP 重传与 Block IO 延迟均已接入 Metric Pipeline。
+- 稳定性整理与短时回归已完成；长时间稳定性仍需专项验证。
+- PC Dashboard 与固定规则诊断已实现。
+- 真实 RK3568 AI 视频单路、四路 Mosaic 与 Dashboard 断连恢复已测试，参见 [业务测试报告](AI_Workload_Test_Report.md)。
 
 ## 4. Codex 工作要求
 

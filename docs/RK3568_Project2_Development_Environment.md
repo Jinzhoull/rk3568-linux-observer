@@ -1,5 +1,7 @@
 # RK3568 开发环境记录 - 项目二
 
+本文保留已验证的平台和工具链信息。网络地址、账号和工作目录均使用占位示例，使用前按自己的环境替换；不要求采用原开发机的目录或 SSH 配置。
+
 ## 1. 开发流程
 
 项目二沿用 RK3568 相关项目统一开发流程：
@@ -54,7 +56,7 @@ VMware虚拟机
 工作目录：
 
 ``` bash
-~/RK3568/workspace
+/path/to/workspace
 ```
 
 ## 4. 网络配置
@@ -68,7 +70,7 @@ VMware NAT联网
 IP：
 
 ``` text
-192.168.191.134/24
+192.168.x.x/24（示例，替换为 NAT 网络地址）
 ```
 
 ### Ubuntu ens38
@@ -80,7 +82,7 @@ IP：
 IP：
 
 ``` text
-192.168.50.10/24
+192.168.x.x/24（示例，替换为 Dashboard 所在主机地址）
 ```
 
 ### RK3568
@@ -88,33 +90,16 @@ IP：
 IP：
 
 ``` text
-192.168.50.20
+192.168.x.x（示例，替换为板卡地址）
 ```
 
-## 5. SSH配置
+## 5. SSH连接示例
 
-Host：
-
-``` text
-rk3568
-```
-
-HostName：
-
-``` text
-192.168.50.20
-```
-
-User：
-
-``` text
-root
-```
-
-SSH连接：
+自行配置板卡账号与认证，不依赖固定 SSH 别名。公开文档不包含密码、密钥或真实连接信息。
 
 ``` bash
-ssh rk3568
+export RK3568_HOST='user@192.168.x.x'
+ssh "$RK3568_HOST"
 ```
 
 ## 6. 编译环境
@@ -180,19 +165,21 @@ cmake ..
 示例：
 
 ``` bash
-scp observer rk3568:/root/apps/linux_observer/
+export TARGET_APP_DIR='/path/to/apps/linux_observer'
+scp build/observer build/sched_switch.bpf.o build/tcp_retransmit.bpf.o \
+  build/block_io.bpf.o "$RK3568_HOST:$TARGET_APP_DIR/"
 ```
 
 开发板运行目录：
 
 ``` bash
-/root/apps/linux_observer/
+/path/to/apps/linux_observer/
 ```
 
 运行：
 
 ``` bash
-cd /root/apps/linux_observer
+cd /path/to/apps/linux_observer
 
 ./observer
 ```

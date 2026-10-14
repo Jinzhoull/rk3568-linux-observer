@@ -1,0 +1,4 @@
+# 使用兼容 Ubuntu 20.04 / Python 3.8 的版本，避免新版本要求更高的 Python。
+PyQt5==5.15.11
+pyqtgraph==0.13.3
+numpy>=1.21,<1.25
