@@ -1,21 +1,38 @@
 """内存面板：以 total - available 计算使用量，而不是 total - free。"""
 
-from PyQt5.QtWidgets import QFormLayout, QGroupBox, QLabel, QProgressBar
+from PyQt5.QtWidgets import QFormLayout, QGroupBox, QLabel, QProgressBar, QVBoxLayout
+try:
+    from ..theme import add_card_header
+except ImportError:
+    from theme import add_card_header
 
 
 class MemoryWidget(QGroupBox):
     def __init__(self, parent=None):
-        super().__init__("Memory", parent)
+        super().__init__("MEMORY  /  内存概览", parent)
         self.total_label = QLabel("—")
         self.available_label = QLabel("—")
         self.usage_label = QLabel("—")
+        self.usage_label.setObjectName("primaryValue")
+        self.usage_label.setWordWrap(True)
         self.progress = QProgressBar()
         self.progress.setRange(0, 100)
-        form = QFormLayout(self)
-        form.addRow("Total", self.total_label)
-        form.addRow("Available", self.available_label)
-        form.addRow("Usage", self.usage_label)
-        form.addRow(self.progress)
+        self.progress.setFixedHeight(10)
+        self.progress.setTextVisible(False)
+        layout = QVBoxLayout(self)
+        layout.setSpacing(10)
+        add_card_header(self, layout, self.title())
+        caption = QLabel("已用内存  /  Total − Available")
+        caption.setObjectName("muted")
+        layout.addWidget(caption)
+        layout.addWidget(self.usage_label)
+        layout.addWidget(self.progress)
+        layout.addStretch()
+        form = QFormLayout()
+        form.setVerticalSpacing(8)
+        form.addRow("总内存", self.total_label)
+        form.addRow("可用内存", self.available_label)
+        layout.addLayout(form)
 
     def update_metric(self, metric):
         if not metric.available:

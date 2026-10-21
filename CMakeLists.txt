@@ -63,6 +63,7 @@ add_custom_command(
     OUTPUT ${SCHED_BPF_OBJECT}
     COMMAND ${CLANG_EXECUTABLE}
         -target bpf
+        -D__BPF__
         -D__TARGET_ARCH_arm64
         -D__EXPORTED_HEADERS__
         -O2
@@ -79,6 +80,7 @@ add_custom_command(
         -o ${SCHED_BPF_OBJECT}
     DEPENDS
         ${SCHED_BPF_SOURCE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/ebpf/scheduler/wakeup_latency_shared.h
     VERBATIM
 )
 
@@ -108,7 +110,7 @@ add_custom_command(
         -I${LIBBPF_INCLUDE_DIRS}
         -c ${TCP_RETRANSMIT_BPF_SOURCE}
         -o ${TCP_RETRANSMIT_BPF_OBJECT}
-    DEPENDS ${TCP_RETRANSMIT_BPF_SOURCE}
+    DEPENDS ${TCP_RETRANSMIT_BPF_SOURCE} ${CMAKE_CURRENT_SOURCE_DIR}/ebpf/tcp_counter_shared.h
     VERBATIM
 )
 
@@ -117,16 +119,46 @@ add_custom_target(tcp_retransmit_bpf ALL DEPENDS ${TCP_RETRANSMIT_BPF_OBJECT})
 set(BLOCK_IO_BPF_SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/ebpf/block/block_io.bpf.c)
 set(BLOCK_IO_BPF_OBJECT ${CMAKE_CURRENT_BINARY_DIR}/block_io.bpf.o)
 
+# 用目标ARM64编译器解析固定BSP内部结构。禁止用Ubuntu主机布局代替。
+set(RK3568_LAYOUT_COMPILER "${CMAKE_C_COMPILER}" CACHE FILEPATH "ARM64 compiler for BSP request layout")
+if(NOT EXISTS "${RK3568_LAYOUT_COMPILER}")
+    message(FATAL_ERROR "Set RK3568_LAYOUT_COMPILER to the ARM64 GCC compiler")
+endif()
+set(KERNEL_LAYOUT_INCLUDES)
+foreach(path
+    ${RK3568_KERNEL_SOURCE}/arch/arm64/include
+    ${RK3568_KERNEL_OUTPUT}/arch/arm64/include/generated
+    ${RK3568_KERNEL_SOURCE}/include ${RK3568_KERNEL_OUTPUT}/include
+    ${RK3568_KERNEL_SOURCE}/arch/arm64/include/uapi
+    ${RK3568_KERNEL_OUTPUT}/arch/arm64/include/generated/uapi
+    ${RK3568_KERNEL_SOURCE}/include/uapi ${RK3568_KERNEL_OUTPUT}/include/generated/uapi)
+    list(APPEND KERNEL_LAYOUT_INCLUDES -I${path})
+endforeach()
+add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/block_request_layout.h
+    COMMAND ${RK3568_LAYOUT_COMPILER} -O2 -S -mgeneral-regs-only -D__KERNEL__
+        -include ${RK3568_KERNEL_SOURCE}/include/linux/kconfig.h ${KERNEL_LAYOUT_INCLUDES}
+        ${CMAKE_CURRENT_SOURCE_DIR}/ebpf/block/request_layout.c -o ${CMAKE_CURRENT_BINARY_DIR}/request_layout.s
+    COMMAND ${CMAKE_COMMAND} -DINPUT=${CMAKE_CURRENT_BINARY_DIR}/request_layout.s
+        -DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/block_request_layout.h
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/common/extract_request_layout.cmake
+    DEPENDS ebpf/block/request_layout.c common/extract_request_layout.cmake
+        ${RK3568_KERNEL_SOURCE}/include/linux/blkdev.h
+        ${RK3568_KERNEL_SOURCE}/include/linux/blk_types.h
+        ${RK3568_KERNEL_SOURCE}/include/linux/genhd.h
+        ${RK3568_KERNEL_OUTPUT}/include/generated/autoconf.h VERBATIM)
+
 add_custom_command(
     OUTPUT ${BLOCK_IO_BPF_OBJECT}
     COMMAND ${CLANG_EXECUTABLE}
         -target bpf
+        -D__BPF__
         -D__TARGET_ARCH_arm64
         -D__EXPORTED_HEADERS__
         -O2
         -Wall
         -Werror
         -I${CMAKE_CURRENT_SOURCE_DIR}
+        -I${CMAKE_CURRENT_BINARY_DIR}
         -I${RK3568_KERNEL_OUTPUT}/arch/arm64/include/generated/uapi
         -I${RK3568_KERNEL_SOURCE}/arch/arm64/include/uapi
         -I${RK3568_KERNEL_OUTPUT}/include/generated/uapi
@@ -137,6 +169,8 @@ add_custom_command(
         -o ${BLOCK_IO_BPF_OBJECT}
     DEPENDS
         ${BLOCK_IO_BPF_SOURCE}
+        ${CMAKE_CURRENT_BINARY_DIR}/block_request_layout.h
+        ${CMAKE_CURRENT_SOURCE_DIR}/ebpf/scheduler/wakeup_latency_shared.h
         ${CMAKE_CURRENT_SOURCE_DIR}/ebpf/block_io_stats.h
     VERBATIM
 )
@@ -146,7 +180,7 @@ add_custom_target(block_io_bpf ALL DEPENDS ${BLOCK_IO_BPF_OBJECT})
 add_executable(observer
     agent/main.cpp
     agent/collector_manager.cpp
-    aggregate/metrics_aggregator.cpp
+    agent/metrics_aggregator.cpp
     collector/cpu_collector.cpp
     collector/disk_collector.cpp
     collector/memory_collector.cpp
@@ -155,8 +189,8 @@ add_executable(observer
     ebpf/block_io_bpf.cpp
     ebpf/scheduler/scheduler_bpf.cpp
     ebpf/tcp_retransmit_bpf.cpp
-    event/event_loop.cpp
-    transport/tcp_metric_publisher.cpp
+    agent/event_loop.cpp
+    agent/tcp_metric_publisher.cpp
 )
 
 # observer 启动时按默认文件名查找同目录中的 BPF object。

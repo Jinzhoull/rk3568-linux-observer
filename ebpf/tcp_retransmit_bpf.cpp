@@ -1,4 +1,6 @@
 #include "ebpf/tcp_retransmit_bpf.h"
+#include "ebpf/frozen_histogram.h"
+#include <iostream>
 
 #include <bpf/libbpf.h>
 
@@ -100,41 +102,64 @@ void TcpRetransmitBpf::start(const std::string& object_path)
         throw std::runtime_error("Unable to determine possible CPU count");
     }
 
-    previous_counts_.assign(static_cast<std::size_t>(possible_cpu_count), 0);
+    previous_counts_.assign(static_cast<std::size_t>(possible_cpu_count), {});
+    const char* names[]={"handle_tcp_send_reset","handle_tcp_receive_reset"};
+    const char* events[]={"tcp_send_reset","tcp_receive_reset"};
+    reset_available_=true;
+    for(std::size_t i=0;i<reset_links_.size();++i) {
+        auto* extra=bpf_object__find_program_by_name(object_,names[i]);
+        auto* attached=extra ? bpf_program__attach_tracepoint(extra,"tcp",events[i]) : nullptr;
+        if(!attached || libbpf_get_error(attached)) {
+            reset_available_=false;
+            std::cerr << "TCP reset observation unavailable: " << events[i] << std::endl;
+        } else reset_links_[i]=attached;
+    }
 }
 
 bool TcpRetransmitBpf::collect()
 {
-    // 只上传当前周期差值，不上传每个原始重传事件。
-    if (counts_map_fd_ < 0) {
-        ++map_read_error_count_;
+    std::vector<tcp_counter_value> current;
+    const auto now=metric_monotonic_ns();
+    if(!read_counts(current)) {
+        TcpRetransmitStats unavailable;
+        enqueue_stats(unavailable,false,previous_ns_,now);
         return false;
     }
-
-    std::vector<std::uint64_t> current_counts;
-    if (!read_counts(current_counts)) {
-        return false;
+    tcp_counter_value total{},previous_total{};
+    bool overflow=false;
+    auto add=[&](auto& target,auto value) {
+        if(value>std::numeric_limits<std::uint64_t>::max()-target) overflow=true;
+        else target+=value;
+    };
+    for(std::size_t cpu=0;cpu<current.size();++cpu) {
+        TcpRetransmitStats stats;
+        stats.cpu=static_cast<std::int32_t>(cpu);
+        stats.cumulative=current[cpu];
+        stats.reset_available=reset_available_;
+        stats.rates=tcp_rate_delta(current[cpu],previous_counts_[cpu],previous_ns_,now,has_previous_);
+        stats.retransmit_count=stats.rates.count.retransmit;
+        enqueue_stats(stats,true,previous_ns_,now);
+        add(total.retransmit,current[cpu].retransmit);
+        add(total.reset_sent,current[cpu].reset_sent);
+        add(total.reset_received,current[cpu].reset_received);
+        add(previous_total.retransmit,previous_counts_[cpu].retransmit);
+        add(previous_total.reset_sent,previous_counts_[cpu].reset_sent);
+        add(previous_total.reset_received,previous_counts_[cpu].reset_received);
+        // 任一CPU计数回退都使全局窗口无效，不能被其他CPU增加值掩盖。
+        if(has_previous_ && (current[cpu].retransmit<previous_counts_[cpu].retransmit ||
+            current[cpu].reset_sent<previous_counts_[cpu].reset_sent ||
+            current[cpu].reset_received<previous_counts_[cpu].reset_received)) overflow=true;
     }
-    const auto captured_at = std::chrono::system_clock::now();
-    std::uint64_t total_count = 0;
-
-    for (std::size_t cpu = 0; cpu < current_counts.size(); ++cpu) {
-        const std::uint64_t current = current_counts[cpu];
-        const std::uint64_t previous = previous_counts_[cpu];
-        const std::uint64_t interval_count =
-            current >= previous ? current - previous : current;
-
-        if (std::numeric_limits<std::uint64_t>::max() - total_count < interval_count) {
-            total_count = std::numeric_limits<std::uint64_t>::max();
-        } else {
-            total_count += interval_count;
-        }
-
-        enqueue_stats(static_cast<std::int32_t>(cpu), interval_count, captured_at);
+    TcpRetransmitStats stats;
+    stats.cumulative=total;
+    stats.reset_available=reset_available_;
+    stats.rates=tcp_rate_delta(total,previous_total,previous_ns_,now,has_previous_);
+    if(overflow) {
+        stats.rates={}; stats.rates.reason="counter_reset_or_overflow";
     }
-
-    enqueue_stats(-1, total_count, captured_at);
-    previous_counts_ = current_counts;
+    stats.retransmit_count=stats.rates.count.retransmit;
+    enqueue_stats(stats,true,previous_ns_,now);
+    previous_counts_=current; previous_ns_=now; has_previous_=true;
     return true;
 }
 
@@ -148,10 +173,10 @@ std::size_t TcpRetransmitBpf::map_read_error_count() const
     return map_read_error_count_;
 }
 
-bool TcpRetransmitBpf::read_counts(std::vector<std::uint64_t>& counts)
+bool TcpRetransmitBpf::read_counts(std::vector<tcp_counter_value>& counts)
 {
     // PERCPU ARRAY 的结果由用户态按 CPU 汇总和做差分。
-    counts.assign(previous_counts_.size(), 0);
+    counts.assign(previous_counts_.size(), {});
     const std::uint32_t key = 0;
     if (bpf_map_lookup_elem(counts_map_fd_, &key, counts.data()) != 0) {
         ++map_read_error_count_;
@@ -160,21 +185,16 @@ bool TcpRetransmitBpf::read_counts(std::vector<std::uint64_t>& counts)
     return true;
 }
 
-void TcpRetransmitBpf::enqueue_stats(
-    std::int32_t cpu,
-    std::uint64_t retransmit_count,
-    std::chrono::system_clock::time_point captured_at)
+void TcpRetransmitBpf::enqueue_stats(TcpRetransmitStats stats,bool available,std::uint64_t start,std::uint64_t end)
 {
-    const TcpRetransmitStats tcp_stats{cpu, retransmit_count};
-    Metric metric{MetricType::TcpRetransmitStats, tcp_stats, true, captured_at};
-    if (metric_queue_.push(std::move(metric)) == PushResult::DroppedFull) {
-        ++dropped_metric_count_;
-    }
+    Metric metric{MetricType::TcpRetransmitStats,stats,available,std::chrono::system_clock::now(),start,end};
+    if(metric_queue_.push(std::move(metric))==PushResult::DroppedFull) ++dropped_metric_count_;
 }
 
 void TcpRetransmitBpf::cleanup()
 {
-    // 释放 link 和 object，避免退出后 tracepoint 仍保留挂载。
+    // 先卸载可选reset事件，不影响基础重传模块的异常隔离。
+    for(auto*& link:reset_links_) { if(link) bpf_link__destroy(link); link=nullptr; }
     if (link_ != nullptr) {
         bpf_link__destroy(link_);
         link_ = nullptr;

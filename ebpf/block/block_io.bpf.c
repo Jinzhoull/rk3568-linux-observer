@@ -1,176 +1,129 @@
 #include <linux/bpf.h>
 #include <linux/errno.h>
 #include <bpf/bpf_helpers.h>
-
+#include "block_request_layout.h"
+#include "ebpf/scheduler/wakeup_latency_shared.h"
 #include "ebpf/block_io_stats.h"
+#ifdef BLOCK_IO_AUDIT
+#include "tools/block_audit_hooks.h"
+#endif
 
-/* RK3568 Linux 5.10.160 的 block_rq_issue tracepoint 上下文布局。 */
-struct block_rq_issue_context {
-    __u64 common_fields;
-    __u32 dev;
-    __u32 padding;
-    __u64 sector;
-    __u32 nr_sector;
-    __u32 bytes;
-    __u64 rwbs;
-    char comm[16];
-    __u32 cmd;
+/* 当前BSP原始TP_PROTO: issue/merge/requeue=(q,rq), complete=(rq,error,bytes)。
+ * rq指针仅用于生命周期关联，不通过网络暴露内核地址。 */
+struct bpf_map_def SEC("maps") block_starts = {
+    .type=BPF_MAP_TYPE_LRU_HASH, .key_size=8, .value_size=8, .max_entries=8192,
 };
-
-/* RK3568 Linux 5.10.160 的 block_rq_complete tracepoint 上下文布局。 */
-struct block_rq_complete_context {
-    __u64 common_fields;
-    __u32 dev;
-    __u32 padding;
-    __u64 sector;
-    __u32 nr_sector;
-    __s32 error;
-    __u64 rwbs;
-    __u32 cmd;
+struct bpf_map_def SEC("maps") block_hist = {
+    .type=BPF_MAP_TYPE_PERCPU_ARRAY, .key_size=4, .value_size=sizeof(struct wake_histogram), .max_entries=2,
 };
-
-/* issue/complete 阶段共享稳定的 dev + sector 关联键。 */
-struct block_key {
-    __u32 dev;
-    __u64 sector;
+struct bpf_map_def SEC("maps") block_epoch = {
+    .type=BPF_MAP_TYPE_ARRAY, .key_size=4, .value_size=8, .max_entries=1,
 };
-
-struct bpf_map_def SEC("maps") block_io_start_times = {
-    /* 请求开始时间哈希表；complete 时查找并删除对应记录。 */
-    .type = BPF_MAP_TYPE_HASH,
-    .key_size = sizeof(struct block_key),
-    .value_size = sizeof(__u64),
-    .max_entries = 4096,
+struct bpf_map_def SEC("maps") block_busy = {
+    .type=BPF_MAP_TYPE_HASH, .key_size=4, .value_size=4, .max_entries=4096,
 };
-
-struct bpf_map_def SEC("maps") block_io_stats = {
-    /* 单 key 的 PERCPU 累计完成数和延迟总和。 */
-    .type = BPF_MAP_TYPE_PERCPU_ARRAY,
-    .key_size = sizeof(__u32),
-    .value_size = sizeof(struct block_io_counter_value),
-    .max_entries = 1,
+struct bpf_map_def SEC("maps") block_diag = {
+    .type=BPF_MAP_TYPE_PERCPU_ARRAY, .key_size=4, .value_size=sizeof(struct block_diagnostics), .max_entries=1,
 };
-
-/* Reset by user space after each timer-period read. */
-struct bpf_map_def SEC("maps") block_io_interval_max_latency = {
-    /* 用户态每周期读取并清零，用于获得周期最大延迟。 */
-    .type = BPF_MAP_TYPE_PERCPU_ARRAY,
-    .key_size = sizeof(__u32),
-    .value_size = sizeof(__u64),
-    .max_entries = 1,
-};
-
-struct bpf_map_def SEC("maps") block_io_diagnostics = {
-    /* 仅用于诊断 unmatched、map 满等异常，不参与业务指标。 */
-    .type = BPF_MAP_TYPE_PERCPU_ARRAY,
-    .key_size = sizeof(__u32),
-    .value_size = sizeof(struct block_io_diagnostic_counter_value),
-    .max_entries = 1,
-};
-
-static __always_inline struct block_io_diagnostic_counter_value *
-get_diagnostics(void)
-{
-    /* 诊断 map 只有 key 0；返回当前 CPU 的本地计数槽位。 */
-    __u32 key = 0;
-
-    return bpf_map_lookup_elem(&block_io_diagnostics, &key);
+static __always_inline struct block_diagnostics *diag(void) {
+    __u32 zero=0;
+    return bpf_map_lookup_elem(&block_diag,&zero);
 }
+#define INC(d, field) do { if(d) __sync_fetch_and_add(&(d)->field,1); } while(0)
 
-static __always_inline void fill_issue_key(struct block_key *key,
-                                           struct block_rq_issue_context *context)
-{
-    key->dev = context->dev;
-    key->sector = context->sector;
-}
-
-static __always_inline void fill_complete_key(
-    struct block_key *key,
-    struct block_rq_complete_context *context)
-{
-    key->dev = context->dev;
-    key->sector = context->sector;
-}
-
-SEC("tracepoint/block/block_rq_issue")
-int handle_block_rq_issue(struct block_rq_issue_context *context)
-{
-    /* 记录请求进入 block 层的单调时钟时间。 */
-    struct block_key request_key = {};
-    __u64 start_time_ns = bpf_ktime_get_ns();
-    int update_result;
-
-    fill_issue_key(&request_key, context);
-    update_result = bpf_map_update_elem(&block_io_start_times,
-                                        &request_key,
-                                        &start_time_ns,
-                                        BPF_ANY);
-    if (update_result != 0) {
-        struct block_io_diagnostic_counter_value *diagnostics = get_diagnostics();
-
-        if (diagnostics != 0) {
-            diagnostics->block_start_map_update_fail_count += 1;
-            if (update_result == -ENOMEM)
-                diagnostics->block_start_map_full_count += 1;
+SEC("raw_tracepoint/block_rq_issue")
+int handle_block_rq_issue(struct bpf_raw_tracepoint_args *ctx) {
+    __u64 rq=ctx->args[1], now=bpf_ktime_get_ns();
+    struct block_diagnostics *d=diag();
+    if(!rq) return 0;
+#ifdef BLOCK_IO_AUDIT
+    audit_issue(rq);
+#endif
+    __u64 *old=bpf_map_lookup_elem(&block_starts,&rq);
+    if(old) {
+        if(now>=*old && now-*old<=WAKE_MAX_NS) {
+            INC(d,duplicate_issue); return 0; // 重排队保留首次issue；不是纯设备服务时间。
         }
-    } else {
-        struct block_io_diagnostic_counter_value *diagnostics = get_diagnostics();
-
-        if (diagnostics != 0)
-            diagnostics->issue_success_count += 1;
+        bpf_map_delete_elem(&block_starts,&rq); INC(d,stale);
     }
+    int error=bpf_map_update_elem(&block_starts,&rq,&now,BPF_NOEXIST);
+    if(error) {
+        INC(d,block_start_map_update_fail_count);
+        if(error==-E2BIG || error==-ENOMEM) INC(d,block_start_map_full_count);
+    } else INC(d,issue_success_count);
     return 0;
 }
-
-SEC("tracepoint/block/block_rq_complete")
-int handle_block_rq_complete(struct block_rq_complete_context *context)
-{
-    /* 查找 issue 时间，计算微秒延迟并更新周期统计。 */
-    struct block_io_counter_value *stats;
-    struct block_key request_key = {};
-    struct block_io_diagnostic_counter_value *diagnostics;
-    __u64 *start_time_ns;
-    __u64 *interval_max_latency_us;
-    __u64 latency_us;
-    __u64 now_ns;
-    __u32 stats_key = 0;
-
-    fill_complete_key(&request_key, context);
-    start_time_ns = bpf_map_lookup_elem(&block_io_start_times, &request_key);
-    if (start_time_ns == 0) {
-        diagnostics = get_diagnostics();
-        if (diagnostics != 0) {
-            diagnostics->block_unmatched_complete_count += 1;
-            diagnostics->complete_lookup_fail_count += 1;
+SEC("raw_tracepoint/block_rq_complete")
+int handle_block_rq_complete(struct bpf_raw_tracepoint_args *ctx) {
+    __u64 rq=ctx->args[0], now=bpf_ktime_get_ns();
+    struct block_diagnostics *d=diag();
+    __u64 *start=bpf_map_lookup_elem(&block_starts,&rq);
+    if(!start) {
+#ifdef BLOCK_IO_AUDIT
+        audit_miss(ctx,rq);
+#endif
+        INC(d,block_unmatched_complete_count); INC(d,complete_lookup_fail_count); return 0;
+    }
+    __u64 started=*start;
+    __u32 remaining=0, completed=(__u32)ctx->args[2];
+    /* complete在blk_update_request递减__data_len之前；部分完成必须保留关联。
+     * 字段偏移由匹配的ARM64 BSP头文件生成，不依赖主机布局或BTF。 */
+    if(bpf_probe_read_kernel(&remaining,sizeof(remaining),(void *)(rq+RQ_DATA_LEN_OFFSET)) ||
+       remaining>(1U<<30) || completed>remaining) {
+        INC(d,read_failed); bpf_map_delete_elem(&block_starts,&rq); return 0;
+    }
+    if(ctx->args[1]) INC(d,error_complete);
+    if(completed<remaining) { INC(d,partial_complete); return 0; }
+    if(remaining) {
+        __u32 flags=0,op=0;
+        if(bpf_probe_read_kernel(&flags,4,(void*)(rq+RQ_FLAGS_OFFSET))) {
+            INC(d,read_failed); bpf_map_delete_elem(&block_starts,&rq); return 0;
         }
-        return 0;
+        if(flags&RQ_FLUSH_SEQ_MASK) {
+            if(bpf_probe_read_kernel(&op,4,(void*)(rq+RQ_CMD_FLAGS_OFFSET))) {
+                INC(d,read_failed); bpf_map_delete_elem(&block_starts,&rq); return 0;
+            }
+            if((op&RQ_OP_MASK)==RQ_OP_WRITE) {
+                /* BSP blk-flush.c: 数据完成后mq_flush_data_end_io还会推进flush序列，
+                 * restore_request清RQF_FLUSH_SEQ，再触发零字节最终complete。
+                 * 此时不能删start/计样本；最终通知消费同一时间戳，包含postflush等待。
+                 * 真正的REQ_OP_FLUSH请求没有这个WRITE重通知语义，不延迟其完成。 */
+                INC(d,flush_data_complete_deferred); return 0;
+            }
+        }
     }
-
-    diagnostics = get_diagnostics();
-    if (diagnostics != 0)
-        diagnostics->complete_lookup_success_count += 1;
-
-    now_ns = bpf_ktime_get_ns();
-    if (now_ns < *start_time_ns) {
-        bpf_map_delete_elem(&block_io_start_times, &request_key);
-        return 0;
+    bpf_map_delete_elem(&block_starts,&rq);
+#ifdef BLOCK_IO_AUDIT
+    audit_final(rq,now);
+#endif
+    if(now<started || now-started>WAKE_MAX_NS) { INC(d,stale); return 0; }
+    INC(d,complete_lookup_success_count);
+    __u32 cpu=bpf_get_smp_processor_id(), flag=1, zero=0;
+    if(bpf_map_update_elem(&block_busy,&cpu,&flag,BPF_NOEXIST)) { INC(d,rotation_drop); return 0; }
+    // 与Scheduler相同的Hash预留+代次协议；先预留，后读取代次。
+    __u64 *epoch=bpf_map_lookup_elem(&block_epoch,&zero);
+    __u32 slot=epoch ? (*epoch&1) : 0;
+    struct wake_histogram *hist=bpf_map_lookup_elem(&block_hist,&slot);
+    __u64 elapsed=now-started;
+    unsigned int bucket=wake_bucket(elapsed);
+    if(epoch && *epoch && hist && bucket<WAKE_BUCKETS) {
+        hist->count++; hist->sum_ns+=elapsed;
+        if(elapsed>hist->max_ns) hist->max_ns=elapsed;
+        hist->buckets[bucket]++;
     }
-
-    latency_us = (now_ns - *start_time_ns) / 1000;
-    stats = bpf_map_lookup_elem(&block_io_stats, &stats_key);
-    if (stats != 0) {
-        stats->io_count += 1;
-        stats->total_latency_us += latency_us;
-    }
-
-    interval_max_latency_us =
-        bpf_map_lookup_elem(&block_io_interval_max_latency, &stats_key);
-    if (interval_max_latency_us != 0 && latency_us > *interval_max_latency_us) {
-        *interval_max_latency_us = latency_us;
-    }
-
-    bpf_map_delete_elem(&block_io_start_times, &request_key);
+    bpf_map_delete_elem(&block_busy,&cpu);
     return 0;
 }
-
-char LICENSE[] SEC("license") = "GPL";
+SEC("raw_tracepoint/block_rq_requeue")
+int handle_block_rq_requeue(struct bpf_raw_tracepoint_args *ctx) {
+    struct block_diagnostics *d=diag(); __u64 rq=ctx->args[1];
+    if(bpf_map_lookup_elem(&block_starts,&rq)) INC(d,requeue);
+    return 0;
+}
+SEC("raw_tracepoint/block_rq_merge")
+int handle_block_rq_merge(struct bpf_raw_tracepoint_args *ctx) {
+    struct block_diagnostics *d=diag(); __u64 rq=ctx->args[1];
+    if(bpf_map_delete_elem(&block_starts,&rq)==0) INC(d,merged_away);
+    return 0; // 合并通常发生在首次issue前；被合并掉的请求不算完成样本。
+}
+char LICENSE[] SEC("license")="GPL";

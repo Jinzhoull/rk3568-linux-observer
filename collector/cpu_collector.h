@@ -1,6 +1,7 @@
 #pragma once
 
 #include "collector/collector.h"
+#include <limits>
 
 // /proc/stat 中总 CPU 行的累计时间（单位为 kernel tick），以及由相邻
 // 两次采样计算出的使用率。
@@ -14,7 +15,30 @@ struct CpuMetrics
     unsigned long long irq{0};
     unsigned long long softirq{0};
     double usage_percent{0.0};
+    double iowait_percent{0.0};
+    bool interval_valid{false};
 };
+
+// 采样差分共用入口，便于原生测试覆盖计数回退和零间隔；首次样本不调用。
+inline bool cpu_interval(CpuMetrics& current,const CpuMetrics& previous)
+{
+    const unsigned long long a[]={current.user,current.nice,current.system,current.idle,
+                                 current.iowait,current.irq,current.softirq};
+    const unsigned long long b[]={previous.user,previous.nice,previous.system,previous.idle,
+                                 previous.iowait,previous.irq,previous.softirq};
+    unsigned long long total=0, idle=0, wait=0;
+    for(unsigned int i=0;i<7;++i) {
+        if(a[i]<b[i] || a[i]-b[i]>std::numeric_limits<unsigned long long>::max()-total) return false;
+        const auto delta=a[i]-b[i]; total+=delta;
+        if(i==3 || i==4) idle+=delta;
+        if(i==4) wait=delta;
+    }
+    if(!total) return false;
+    current.usage_percent=100.0*(total-idle)/total;
+    current.iowait_percent=100.0*wait/total;
+    current.interval_valid=true;
+    return true;
+}
 
 class CpuCollector : public Collector
 {

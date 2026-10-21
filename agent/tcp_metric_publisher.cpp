@@ -1,4 +1,4 @@
-#include "transport/tcp_metric_publisher.h"
+#include "agent/tcp_metric_publisher.h"
 
 #include <algorithm>
 #include <cerrno>
@@ -96,12 +96,32 @@ const char* metric_type_name(MetricType type)
         return "process";
     case MetricType::SchedulerStats:
         return "scheduler_stats";
+    case MetricType::SchedulerLatency:
+        return "scheduler_latency";
     case MetricType::TcpRetransmitStats:
         return "tcp_retransmit_stats";
     case MetricType::BlockIOStats:
         return "block_io_stats";
     }
     return "unknown";
+}
+
+
+void append_latency(std::ostringstream& json,const LatencyDistribution& latency)
+{
+    json << ",\"sample_count\":" << latency.sample_count
+         << ",\"unit\":\"us\",\"percentile_method\":\"bucket_upper_bound_clamped_to_max\"";
+    auto optional=[&](const char* name,const std::optional<double>& value) {
+        json << ",\"" << name << "\":";
+        if(value) json << *value; else json << "null";
+    };
+    optional("avg_us",latency.avg_us); optional("p50_us",latency.p50_us);
+    optional("p95_us",latency.p95_us); optional("p99_us",latency.p99_us); optional("max_us",latency.max_us);
+    json << ",\"histogram\":[";
+    for(unsigned int i=0;i<WAKE_BUCKETS;++i) { if(i) json << ','; json << latency.histogram[i]; }
+    json << "],\"bucket_upper_bounds_us\":[";
+    for(unsigned int i=0;i<WAKE_BUCKETS;++i) { if(i) json << ','; json << wake_bucket_upper_us(i); }
+    json << ']';
 }
 
 std::string metric_to_json(const Metric& metric)
@@ -112,6 +132,9 @@ std::string metric_to_json(const Metric& metric)
     json << "{\"type\":\"" << metric_type_name(metric.type)
          << "\",\"timestamp\":" << timestamp_to_milliseconds(metric)
          << ",\"available\":" << (metric.available ? "true" : "false");
+    if (metric.window_start_ns && metric.window_end_ns > metric.window_start_ns)
+        json << ",\"window_start_ns\":" << metric.window_start_ns
+             << ",\"window_end_ns\":" << metric.window_end_ns;
 
     if (!metric.available) {
         json << '}';
@@ -122,6 +145,7 @@ std::string metric_to_json(const Metric& metric)
     case MetricType::Cpu: {
         const CpuMetrics& cpu = std::get<CpuMetrics>(metric.value);
         json << ",\"usage_percent\":" << cpu.usage_percent
+             << ",\"iowait_percent\":" << cpu.iowait_percent
              << ",\"user\":" << cpu.user
              << ",\"nice\":" << cpu.nice
              << ",\"system\":" << cpu.system
@@ -188,18 +212,59 @@ std::string metric_to_json(const Metric& metric)
              << scheduler.context_switch_count;
         break;
     }
+    case MetricType::SchedulerLatency: {
+        const auto& latency = std::get<SchedulerLatencyStats>(metric.value);
+        json << ",\"latency_kind\":\"wakeup_to_run\"";
+        append_latency(json,latency);
+        const auto& diag = latency.diagnostics;
+        json << ",\"diagnostics_cumulative\":{\"duplicate\":" << diag.duplicate
+             << ",\"update_failed\":" << diag.update_failed
+             << ",\"map_full\":" << diag.map_full
+             << ",\"unmatched\":" << diag.unmatched
+             << ",\"invalid_latency\":" << diag.invalid_latency
+             << ",\"exit_cleanup\":" << diag.exit_cleanup
+             << ",\"rotation_drop\":" << diag.rotation_drop
+             << ",\"running_wakeup\":" << diag.running_wakeup << '}';
+        break;
+    }
     case MetricType::TcpRetransmitStats: {
         const TcpRetransmitStats& tcp =
             std::get<TcpRetransmitStats>(metric.value);
         json << ",\"cpu\":" << tcp.cpu
-             << ",\"retransmit_count\":" << tcp.retransmit_count;
+             << ",\"retransmit_count\":" << tcp.retransmit_count
+             << ",\"retransmit_total\":" << tcp.cumulative.retransmit
+             << ",\"reset_sent_total\":" << tcp.cumulative.reset_sent
+             << ",\"reset_received_total\":" << tcp.cumulative.reset_received
+             << ",\"reset_sent_count\":" << tcp.rates.count.reset_sent
+             << ",\"reset_received_count\":" << tcp.rates.count.reset_received
+             << ",\"reset_available\":" << (tcp.reset_available ? "true" : "false")
+             << ",\"rate_valid\":" << (tcp.rates.retransmit_rate ? "true" : "false")
+             << ",\"rate_reason\":\"" << tcp.rates.reason << "\""
+             << ",\"elapsed_seconds\":" << tcp.rates.elapsed_seconds
+             << ",\"rate_unit\":\"events/s\",\"retransmit_rate\":";
+        if(tcp.rates.retransmit_rate) json << *tcp.rates.retransmit_rate; else json << "null";
+        json << ",\"reset_event_rate\":";
+        if(tcp.reset_available && tcp.rates.reset_event_rate) json << *tcp.rates.reset_event_rate;
+        else json << "null";
         break;
     }
     case MetricType::BlockIOStats: {
         const BlockIOStats& block_io = std::get<BlockIOStats>(metric.value);
         json << ",\"io_count\":" << block_io.io_count
-             << ",\"avg_latency_us\":" << block_io.avg_latency_us
-             << ",\"max_latency_us\":" << block_io.max_latency_us;
+             << ",\"association\":\"request_pointer_first_issue_to_final_complete\""
+             << ",\"latency_kind\":\"block_first_issue_to_final_complete\""
+             << ",\"quality_ok\":" << (block_io.quality_ok ? "true" : "false");
+        append_latency(json,block_io);
+        json << ",\"avg_latency_us\":";
+        if(block_io.avg_us) json << *block_io.avg_us; else json << "null";
+        json << ",\"max_latency_us\":";
+        if(block_io.max_us) json << *block_io.max_us; else json << "null";
+        json << ",\"diagnostics_cumulative\":{";
+        bool first=true;
+#define JSON_BLOCK(name) if(!first) json << ','; first=false; json << "\"" #name "\":" << block_io.diagnostics.name;
+        BLOCK_DIAGNOSTIC_FIELDS(JSON_BLOCK)
+#undef JSON_BLOCK
+        json << '}';
         break;
     }
     }

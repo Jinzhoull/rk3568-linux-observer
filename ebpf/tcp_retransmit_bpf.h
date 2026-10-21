@@ -1,9 +1,10 @@
 #pragma once
 
-#include "metric/metric.h"
-#include "queue/bounded_queue.h"
+#include "agent/metric.h"
+#include "agent/bounded_queue.h"
 
 #include <chrono>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -32,18 +33,19 @@ public:
 
 private:
     // 读取 map 中所有可能 CPU 的累计槽位。
-    bool read_counts(std::vector<std::uint64_t>& counts);
+    bool read_counts(std::vector<tcp_counter_value>& counts);
     // 将一个 CPU 或全局统计封装并入队。
-    void enqueue_stats(std::int32_t cpu,
-                       std::uint64_t retransmit_count,
-                       std::chrono::system_clock::time_point captured_at);
+    void enqueue_stats(TcpRetransmitStats stats,bool available,std::uint64_t start,std::uint64_t end);
     void cleanup();
 
     BoundedQueue<Metric>& metric_queue_;
     bpf_object* object_{nullptr};
     bpf_link* link_{nullptr};
+    std::array<bpf_link*,2> reset_links_{};
+    bool reset_available_{false},has_previous_{false};
+    std::uint64_t previous_ns_{0};
     int counts_map_fd_{-1};
-    std::vector<std::uint64_t> previous_counts_;
+    std::vector<tcp_counter_value> previous_counts_;
     std::size_t dropped_metric_count_{0};
     std::size_t map_read_error_count_{0};
 };

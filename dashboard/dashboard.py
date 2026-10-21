@@ -4,12 +4,13 @@ import time
 
 from PyQt5.QtCore import Qt, QTimer, pyqtSlot
 from PyQt5.QtWidgets import (
-    QGridLayout, QLabel, QMainWindow, QScrollArea, QVBoxLayout, QWidget,
+    QFrame, QGridLayout, QHBoxLayout, QLabel, QMainWindow, QScrollArea, QVBoxLayout, QWidget,
 )
 
 try:
     from .diagnosis_engine import DiagnosisEngine
     from .tcp_server import TcpMetricServer
+    from .theme import STYLE
     from .widgets.cpu_widget import CpuWidget
     from .widgets.memory_widget import MemoryWidget
     from .widgets.ebpf_widget import EbpfWidget
@@ -17,6 +18,7 @@ try:
 except ImportError:
     from diagnosis_engine import DiagnosisEngine
     from tcp_server import TcpMetricServer
+    from theme import STYLE
     from widgets.cpu_widget import CpuWidget
     from widgets.memory_widget import MemoryWidget
     from widgets.ebpf_widget import EbpfWidget
@@ -24,51 +26,74 @@ except ImportError:
 
 
 class Dashboard(QMainWindow):
-    def __init__(self, host="0.0.0.0", port=5000):
+    def __init__(self, host="0.0.0.0", port=5000, diagnosis_options=None):
         super().__init__()
         self.setWindowTitle("RK3568 Linux Performance Diagnostic System")
-        self.resize(1120, 850)
-        self.engine = DiagnosisEngine()
+        self.resize(1360, 900)
+        self.engine = DiagnosisEngine(**(diagnosis_options or {}))
         self.received_count = 0
         self.connection_label = QLabel("准备监听 {}:{}".format(host, port))
         self.connection_label.setTextFormat(Qt.PlainText)
+        self.connection_label.setObjectName("connectionText")
         self.summary_label = QLabel("已接收 Metric：0")
+        self.summary_label.setObjectName("footerText")
+        self.summary_label.setWordWrap(True)
         self.cpu_widget = CpuWidget()
         self.memory_widget = MemoryWidget()
+        self.cpu_widget.setMaximumHeight(270)
+        self.memory_widget.setMaximumHeight(270)
         self.ebpf_widget = EbpfWidget()
         self.diagnosis_widget = DiagnosisWidget()
 
         content = QWidget()
+        content.setObjectName("dashboardContent")
         layout = QVBoxLayout(content)
-        title = QLabel("RK3568 Linux Performance Diagnostic System")
-        title.setStyleSheet("font-size: 21px; font-weight: bold; color: #1e3a8a;")
-        layout.addWidget(title)
-        layout.addWidget(self.connection_label)
-        layout.addWidget(self.summary_label)
+        layout.setContentsMargins(22, 18, 22, 14)
+        layout.setSpacing(14)
+        # 顶部集中品牌和连接状态，不占用指标卡片的阅读空间。
+        header = QFrame()
+        header.setObjectName("topBar")
+        header_layout = QHBoxLayout(header)
+        header_layout.setContentsMargins(22, 16, 22, 16)
+        heading = QVBoxLayout()
+        heading.setSpacing(3)
+        brand = QLabel("EDGE OBSERVABILITY  /  ARM64")
+        brand.setObjectName("brand")
+        title = QLabel("RK3568 · Linux Observer")
+        title.setObjectName("pageTitle")
+        subtitle = QLabel("性能监控与内核诊断  ·  系统指标 / eBPF / 规则分析")
+        subtitle.setObjectName("pageSubtitle")
+        for label in (brand, title, subtitle):
+            heading.addWidget(label)
+        header_layout.addLayout(heading, 1)
+        connection = QVBoxLayout()
+        connection.setSpacing(8)
+        self.connection_badge = QLabel("●  等待连接")
+        self.connection_badge.setObjectName("connectionBadge")
+        self.connection_badge.setStyleSheet("background: #29405a; color: #cbd5e1;")
+        connection.addWidget(self.connection_badge, 0, Qt.AlignRight)
+        connection.addWidget(self.connection_label, 0, Qt.AlignRight)
+        header_layout.addLayout(connection)
+        layout.addWidget(header)
         grid = QGridLayout()
+        grid.setHorizontalSpacing(16)
+        grid.setVerticalSpacing(14)
         grid.addWidget(self.cpu_widget, 0, 0)
         grid.addWidget(self.memory_widget, 0, 1)
         grid.addWidget(self.ebpf_widget, 1, 0)
         grid.addWidget(self.diagnosis_widget, 1, 1)
-        grid.setColumnStretch(0, 3)
-        grid.setColumnStretch(1, 2)
-        grid.setRowStretch(0, 1)
-        grid.setRowStretch(1, 2)
-        layout.addLayout(grid)
+        grid.setColumnStretch(0, 7)
+        grid.setColumnStretch(1, 4)
+        grid.setRowStretch(0, 0)
+        grid.setRowStretch(1, 1)
+        layout.addLayout(grid, 1)
+        layout.addWidget(self.summary_label)
         # 小分辨率虚拟机桌面也可滚动查看全部面板。
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setWidget(content)
         self.setCentralWidget(scroll)
-        self.setStyleSheet("""
-            QMainWindow, QScrollArea { background: #f1f5f9; }
-            QGroupBox { font-weight: bold; border: 1px solid #cbd5e1;
-                        border-radius: 6px; margin-top: 14px; padding-top: 16px; }
-            QGroupBox::title { subcontrol-origin: margin; left: 10px; }
-            QLabel { font-size: 13px; }
-            QLabel#valueLabel { font-size: 19px; color: #1d4ed8; }
-            QTextEdit { background: white; border: 1px solid #cbd5e1; }
-        """)
+        self.setStyleSheet(STYLE)
 
         # 显式 queued connection 保证 socket 工作线程不会直接操作 QWidget。
         self.server = TcpMetricServer(host, port, self)
@@ -86,24 +111,30 @@ class Dashboard(QMainWindow):
     def on_metrics(self, metrics):
         now = time.monotonic()
         for metric in metrics:
-            self.engine.update(metric, now)
+            valid = self.engine.update(metric, now)
             self.received_count += 1
+            if not valid:
+                # 由 refresh 统一清理失效显示，禁止坏数值进入 QWidget 格式化路径。
+                continue
             if metric.type == "cpu":
                 self.cpu_widget.update_metric(metric, now)
             elif metric.type == "memory":
                 self.memory_widget.update_metric(metric)
-            elif metric.type in ("scheduler_stats", "tcp_retransmit_stats", "block_io_stats"):
+            elif metric.type in ("scheduler_stats", "tcp_retransmit_stats", "block_io_stats", "scheduler_latency"):
                 self.ebpf_widget.update_metric(metric)
         # disk/network/process 同样解析并保存最近对象，只是不设置额外图表。
         types = sorted({key[0] for key in self.engine.latest})
         self.summary_label.setText("已接收 Metric：{} | 类型：{}".format(
             self.received_count, ", ".join(types)))
-        self.diagnosis_widget.update_result(self.engine.evaluate(now))
+        self.refresh()
 
     @pyqtSlot(bool, str)
     def on_connection(self, connected, message):
         self.connection_label.setText(message)
-        self.connection_label.setStyleSheet("color: {};".format("#15803d" if connected else "#64748b"))
+        self.connection_label.setStyleSheet("color: {};".format("#a7f3d0" if connected else "#cbd5e1"))
+        self.connection_badge.setText("●  已连接" if connected else "●  等待连接")
+        self.connection_badge.setStyleSheet("background: {}; color: {};".format(
+            "#164e4b" if connected else "#29405a", "#7ee4ce" if connected else "#cbd5e1"))
         # 无论断线还是新连接，均清除旧数值、报警与历史基线。
         self.engine.reset()
         self.cpu_widget.reset()
@@ -129,7 +160,7 @@ class Dashboard(QMainWindow):
                 label.setText("无有效数据")
         if self.engine.fresh_metric("scheduler_stats", now=now) is None:
             self.ebpf_widget.scheduler_total.setText("无有效数据")
-        for metric_type in ("tcp_retransmit_stats", "block_io_stats"):
+        for metric_type in ("tcp_retransmit_stats", "block_io_stats", "scheduler_latency"):
             if self.engine.fresh_metric(metric_type, now=now) is None:
                 self.ebpf_widget.clear_type(metric_type)
         self.diagnosis_widget.update_result(self.engine.evaluate(now))

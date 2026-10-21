@@ -1,8 +1,8 @@
 #pragma once
 
-#include "metric/metric.h"
-#include "queue/bounded_queue.h"
-#include "transport/metric_publisher.h"
+#include "agent/metric.h"
+#include "agent/bounded_queue.h"
+#include "agent/metric_publisher.h"
 
 // 从 Queue 批量取出一个周期的 Metric，负责输出或转交 Publisher。
 class MetricsAggregator

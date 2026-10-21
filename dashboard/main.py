@@ -3,7 +3,16 @@
 import signal
 import sys
 import ctypes
+import argparse
 from pathlib import Path
+try:
+    from .diagnosis_rules import (IO_P95_WARNING_US,IO_MIN_SAMPLES,IO_WAIT_WARNING_PERCENT,
+                                 TCP_RATE_WARNING,TCP_RESET_RATE_WARNING,
+                                 CORRELATION_HIGH_WINDOWS,CORRELATION_RECOVERY_WINDOWS)
+except ImportError:
+    from diagnosis_rules import (IO_P95_WARNING_US,IO_MIN_SAMPLES,IO_WAIT_WARNING_PERCENT,
+                                TCP_RATE_WARNING,TCP_RESET_RATE_WARNING,
+                                CORRELATION_HIGH_WINDOWS,CORRELATION_RECOVERY_WINDOWS)
 
 
 def prepare_qt_runtime():
@@ -16,6 +25,25 @@ def prepare_qt_runtime():
 
 
 def main():
+    parser = argparse.ArgumentParser(description="RK3568性能诊断Dashboard（阈值为待校准初始值）")
+    parser.add_argument("--host", default="0.0.0.0")
+    parser.add_argument("--port", type=int, default=5000)
+    parser.add_argument("--cpu-threshold", type=float, default=90.0)
+    parser.add_argument("--wakeup-p95-us", type=float, default=5000.0)
+    parser.add_argument("--wakeup-min-samples", type=int, default=20)
+    parser.add_argument("--cpu-sustain-windows", type=int, default=3)
+    for option,default,kind in (
+            ("io-p95-us",IO_P95_WARNING_US,float), ("io-min-samples",IO_MIN_SAMPLES,int),
+            ("io-iowait-percent",IO_WAIT_WARNING_PERCENT,float),
+            ("io-sustain-windows",CORRELATION_HIGH_WINDOWS,int),
+            ("network-retransmit-rate",TCP_RATE_WARNING,float),
+            ("network-reset-rate",TCP_RESET_RATE_WARNING,float),
+            ("network-sustain-windows",CORRELATION_HIGH_WINDOWS,int),
+            ("recovery-windows",CORRELATION_RECOVERY_WINDOWS,int)):
+        parser.add_argument("--"+option,type=kind,default=default)
+    args = parser.parse_args()
+    if not 0 <= args.port <= 65535:
+        parser.error("port必须在0..65535之间")
     try:
         prepare_qt_runtime()
     except OSError as error:
@@ -36,7 +64,16 @@ def main():
     app = QApplication(sys.argv)
     app.setApplicationName("linux_observer Dashboard")
     app.setStyle("Fusion")
-    window = Dashboard()
+    try:
+        window = Dashboard(args.host, args.port, dict(
+            cpu_threshold=args.cpu_threshold, latency_p95_us=args.wakeup_p95_us,
+            min_latency_samples=args.wakeup_min_samples,cpu_sustain_windows=args.cpu_sustain_windows,
+            io_p95_us=args.io_p95_us,io_min_samples=args.io_min_samples,io_iowait_percent=args.io_iowait_percent,
+            io_sustain_windows=args.io_sustain_windows,network_retransmit_rate=args.network_retransmit_rate,
+            network_reset_rate=args.network_reset_rate,network_sustain_windows=args.network_sustain_windows,
+            recovery_windows=args.recovery_windows))
+    except ValueError as error:
+        parser.error(str(error))
     # 终端 Ctrl+C 与点击关闭按钮走同一路径，确保 socket 线程被回收。
     signal.signal(signal.SIGINT, lambda *_: window.close())
     signal.signal(signal.SIGTERM, lambda *_: window.close())

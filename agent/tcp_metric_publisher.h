@@ -1,6 +1,6 @@
 #pragma once
 
-#include "transport/metric_publisher.h"
+#include "agent/metric_publisher.h"
 
 #include <cstddef>
 #include <cstdint>

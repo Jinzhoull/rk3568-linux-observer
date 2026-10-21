@@ -5,8 +5,8 @@
 #include "collector/memory_collector.h"
 #include "collector/network_collector.h"
 #include "collector/process_collector.h"
-#include "metric/metric.h"
-#include "queue/bounded_queue.h"
+#include "agent/metric.h"
+#include "agent/bounded_queue.h"
 
 #include <cstddef>
 #include <sys/types.h>
@@ -37,4 +37,5 @@ private:
     ProcessCollector process_collector_;
     bool collect_process_{false};
     std::size_t dropped_metric_count_{0};
+    std::uint64_t previous_cpu_ns_{0};
 };

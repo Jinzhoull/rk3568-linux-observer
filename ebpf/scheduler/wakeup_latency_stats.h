@@ -1,0 +1,11 @@
+#pragma once
+#include "ebpf/latency_distribution.h"
+static_assert(sizeof(wake_histogram) == 232, "wakeup histogram ABI");
+static_assert(sizeof(wake_diagnostics) == 64, "wakeup diagnostics ABI");
+struct SchedulerLatencyStats : LatencyDistribution {
+    wake_diagnostics diagnostics{}; // lifetime累计，不是本窗口计数。
+};
+inline bool summarize_wakeup(const std::vector<wake_histogram>& values, SchedulerLatencyStats& out) {
+    out = {};
+    return summarize_histogram(values, out);
+}

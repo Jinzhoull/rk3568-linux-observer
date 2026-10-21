@@ -4,21 +4,6 @@
 #include <sstream>
 #include <string>
 
-// CPU 时间字段是累计值；使用率必须由相邻采样的增量计算。
-namespace
-{
-unsigned long long total_time(const CpuMetrics& metrics)
-{
-    return metrics.user + metrics.nice + metrics.system + metrics.idle +
-           metrics.iowait + metrics.irq + metrics.softirq;
-}
-
-unsigned long long idle_time(const CpuMetrics& metrics)
-{
-    return metrics.idle + metrics.iowait;
-}
-} // namespace
-
 void CpuCollector::collect()
 {
     // /proc/stat 第一行以“cpu”开头，表示所有逻辑 CPU 的汇总。
@@ -43,14 +28,8 @@ void CpuCollector::collect()
 
     // 首次采样只建立基线，不输出有意义的使用率。
     if (has_previous_sample_) {
-        const unsigned long long total_delta = total_time(sample) - total_time(previous_metrics_);
-        const unsigned long long idle_delta = idle_time(sample) - idle_time(previous_metrics_);
-
-        if (total_delta != 0) {
-            sample.usage_percent =
-                100.0 * static_cast<double>(total_delta - idle_delta) /
-                static_cast<double>(total_delta);
-        }
+        // iowait等字段回退时重建基线，不让无符号下溢变成巨大利用率。
+        cpu_interval(sample, previous_metrics_);
     }
 
     previous_metrics_ = sample;

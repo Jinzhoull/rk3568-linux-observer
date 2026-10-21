@@ -91,6 +91,11 @@ class TcpMetricServer(QThread):
                 except (MetricParseError, UnicodeError) as error:
                     self.invalid_line_count += 1
                     last_error = str(error)
+                    # 不改变线上协议。已识别来源的坏样本转为 PC 内部失效通知，
+                    # 防止上一条有效值继续参与判断；未知来源坏行只计数并跳过。
+                    invalid_metric = getattr(error, "invalid_metric", None)
+                    if invalid_metric is not None:
+                        batch.append(invalid_metric)
             if batch:
                 self.metrics_received.emit(batch)
             if last_error:

@@ -1,12 +1,12 @@
 #include "agent/collector_manager.h"
-#include "aggregate/metrics_aggregator.h"
+#include "agent/metrics_aggregator.h"
 #include "ebpf/block_io_bpf.h"
 #include "ebpf/scheduler/scheduler_bpf.h"
 #include "ebpf/tcp_retransmit_bpf.h"
-#include "event/event_loop.h"
-#include "metric/metric.h"
-#include "queue/bounded_queue.h"
-#include "transport/tcp_metric_publisher.h"
+#include "agent/event_loop.h"
+#include "agent/metric.h"
+#include "agent/bounded_queue.h"
+#include "agent/tcp_metric_publisher.h"
 
 #include <cerrno>
 #include <csignal>
@@ -51,6 +51,7 @@ struct Options
 {
     // 是否在基础系统指标之外采集指定进程。
     bool show_process{false};
+    bool block_tcp{true}; // 专用于新增Block/TCP组合的短时开销对照。
     pid_t pid{0};
 };
 
@@ -60,6 +61,7 @@ bool parse_options(int argc, char* argv[], Options& options)
     if (argc == 1) {
         return true;
     }
+    if(argc==2 && std::string(argv[1])=="--no-block-tcp") { options.block_tcp=false; return true; }
 
     if (argc != 3 || std::string(argv[1]) != "--pid") {
         return false;
@@ -85,7 +87,7 @@ int main(int argc, char* argv[])
     // 主线程拥有 EventLoop、采集器、队列和发布器，按秒顺序执行一个周期。
     Options options;
     if (!parse_options(argc, argv, options)) {
-        std::cerr << "Usage: " << argv[0] << " [--pid PID]" << std::endl;
+        std::cerr << "Usage: " << argv[0] << " [--pid PID | --no-block-tcp]" << std::endl;
         return 1;
     }
 
@@ -109,12 +111,14 @@ int main(int argc, char* argv[])
             scheduler_bpf.start(LINUX_OBSERVER_SCHED_BPF_OBJECT_PATH);
             scheduler_bpf_started = true;
             std::cout << "Scheduler eBPF attached to tracepoint/sched/sched_switch"
+                         " + sched_wakeup/sched_wakeup_new/sched_process_exit (wakeup-to-run)"
                       << std::endl;
         } catch (const std::exception& exception) {
             std::cerr << "Scheduler eBPF disabled: " << exception.what() << std::endl;
         }
         try {
-            tcp_retransmit_bpf.start(LINUX_OBSERVER_TCP_RETRANSMIT_BPF_OBJECT_PATH);
+            if(options.block_tcp) tcp_retransmit_bpf.start(LINUX_OBSERVER_TCP_RETRANSMIT_BPF_OBJECT_PATH);
+            else throw std::runtime_error("disabled for Block/TCP control run");
             tcp_retransmit_bpf_started = true;
             std::cout << "TCP retransmit eBPF attached to "
                          "tracepoint/tcp/tcp_retransmit_skb"
@@ -123,9 +127,11 @@ int main(int argc, char* argv[])
             std::cerr << "TCP retransmit eBPF disabled: " << exception.what() << std::endl;
         }
         try {
-            block_io_bpf.start(LINUX_OBSERVER_BLOCK_IO_BPF_OBJECT_PATH);
+            if(options.block_tcp) block_io_bpf.start(LINUX_OBSERVER_BLOCK_IO_BPF_OBJECT_PATH);
+            else throw std::runtime_error("disabled for Block/TCP control run");
             block_io_bpf_started = true;
             std::cout << "Block IO eBPF attached to block_rq_issue/block_rq_complete"
+                         " (raw request identity + partial completion + requeue/merge)"
                       << std::endl;
         } catch (const std::exception& exception) {
             std::cerr << "Block IO eBPF disabled: " << exception.what() << std::endl;

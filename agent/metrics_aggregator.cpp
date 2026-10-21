@@ -1,4 +1,4 @@
-#include "aggregate/metrics_aggregator.h"
+#include "agent/metrics_aggregator.h"
 
 #include <iomanip>
 #include <iostream>
@@ -157,6 +157,7 @@ void print_block_io_stats(const Metric* metric)
     }
 
     const BlockIOStats& block_io = std::get<BlockIOStats>(metric->value);
+    if(!block_io.sample_count) { std::cout << "no completed IO samples\n"; return; }
     std::cout << "io_count=" << block_io.io_count
               << ", avg_latency_us=" << std::fixed << std::setprecision(2)
               << block_io.avg_latency_us
@@ -198,6 +199,14 @@ void MetricsAggregator::flush()
     print_network(find_metric(batch, MetricType::Network));
     print_process(find_metric(batch, MetricType::Process));
     print_scheduler_stats(batch);
+    const auto* latency = find_metric(batch, MetricType::SchedulerLatency);
+    if (latency && latency->available) {
+        const auto& stats = std::get<SchedulerLatencyStats>(latency->value);
+        std::cout << "\nWakeup-to-run: samples=" << stats.sample_count << ", p95_us=";
+        if (stats.p95_us) std::cout << *stats.p95_us;
+        else std::cout << "unavailable (no samples)";
+        std::cout << '\n';
+    }
     print_tcp_retransmit_stats(batch);
     print_block_io_stats(find_metric(batch, MetricType::BlockIOStats));
     std::cout << "\n=============================\n" << std::endl;

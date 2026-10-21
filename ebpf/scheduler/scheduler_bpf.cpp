@@ -12,11 +12,20 @@
 #include <vector>
 
 #include <sys/resource.h>
+#include <time.h>
 
 extern "C" int bpf_map_lookup_elem(int fd, const void* key, void* value);
+extern "C" int bpf_map_update_elem(int fd, const void* key, const void* value, __u64 flags);
+extern "C" int bpf_map_delete_elem(int fd, const void* key);
 
 namespace
 {
+std::uint64_t monotonic_ns()
+{
+    timespec now{};
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return static_cast<std::uint64_t>(now.tv_sec) * 1000000000ULL + now.tv_nsec;
+}
 // BPF map/program 加载通常需要提高 memlock 限制。
 void raise_memlock_limit()
 {
@@ -94,16 +103,43 @@ void SchedulerBpf::start(const std::string& object_path)
     }
 
     const int possible_cpu_count = libbpf_num_possible_cpus();
-    if (possible_cpu_count <= 0) {
+    if (possible_cpu_count <= 0 || possible_cpu_count > 4096) {
         cleanup();
         throw std::runtime_error("Unable to determine possible CPU count");
     }
 
     previous_counts_.assign(static_cast<std::size_t>(possible_cpu_count), 0);
+    epoch_fd_ = bpf_object__find_map_fd_by_name(object_, "wake_epoch");
+    hist_fd_ = bpf_object__find_map_fd_by_name(object_, "wake_histograms");
+    inflight_fd_ = bpf_object__find_map_fd_by_name(object_, "wake_inflight");
+    diagnostics_fd_ = bpf_object__find_map_fd_by_name(object_, "wake_diagnostics");
+    const char* events[] = {"sched_process_exit", "sched_wakeup", "sched_wakeup_new"};
+    const char* names[] = {"handle_sched_exit", "handle_sched_wakeup", "handle_sched_wakeup_new"};
+    for (std::size_t i = 0; i < latency_links_.size(); ++i) {
+        auto* extra = bpf_object__find_program_by_name(object_, names[i]);
+        if (!extra || epoch_fd_ < 0 || hist_fd_ < 0 || inflight_fd_ < 0 || diagnostics_fd_ < 0) {
+            cleanup();
+            throw std::runtime_error("Missing wakeup-to-run program/map");
+        }
+        auto* attached = bpf_program__attach_tracepoint(extra, "sched", events[i]);
+        const long error = libbpf_get_error(attached);
+        if (!attached || error) {
+            cleanup();
+            throw std::runtime_error(std::string("Unable to attach ") + events[i]);
+        }
+        latency_links_[i] = attached;
+    }
+    const std::uint32_t key = 0;
+    if (bpf_map_update_elem(epoch_fd_, &key, &epoch_, 0) != 0) {
+        cleanup();
+        throw std::runtime_error("Unable to enable wakeup-to-run histogram");
+    }
+    active_start_ns_ = monotonic_ns();
 }
 
 bool SchedulerBpf::collect()
 {
+    const bool latency_ok = collect_latency();
     // map 保存生命周期累计值，这里只把本周期增量转换成 Metric。
     if (counts_map_fd_ < 0) {
         ++map_read_error_count_;
@@ -134,7 +170,87 @@ bool SchedulerBpf::collect()
 
     enqueue_stats(-1, total_count, captured_at);
     previous_counts_ = current_counts;
-    return true;
+    return latency_ok;
+}
+
+void SchedulerBpf::enqueue_latency(const SchedulerLatencyStats& stats, bool available,
+                                  std::uint64_t start_ns, std::uint64_t end_ns)
+{
+    Metric metric{MetricType::SchedulerLatency, stats, available,
+                  std::chrono::system_clock::now(), start_ns, end_ns};
+    if (metric_queue_.push(std::move(metric)) == PushResult::DroppedFull)
+        ++dropped_metric_count_;
+}
+
+bool SchedulerBpf::collect_latency()
+{
+    const std::uint32_t key = 0;
+    const auto cpus = previous_counts_.size();
+    auto unavailable = [&]() {
+        enqueue_latency({}, false, pending_start_ns_, pending_end_ns_);
+        return false;
+    };
+    if (!pending_) {
+        // 非阻塞取得所有可能CPU的预留。冲突则释放后有限重试，绝不等待BPF自旋。
+        // Hash map helper内部桶锁保证内存顺序；所有旧写者完成后才能换代。
+        std::vector<std::uint32_t> reserved;
+        const std::uint32_t flag = 1;
+        bool locked = false;
+        for (unsigned int retry = 0; retry < 8; ++retry) {
+            for (std::uint32_t cpu = 0; cpu < cpus; ++cpu) {
+                if (bpf_map_update_elem(inflight_fd_, &cpu, &flag, 1 /* BPF_NOEXIST */) != 0) break;
+                reserved.push_back(cpu);
+            }
+            if (reserved.size() == cpus) { locked = true; break; }
+            for (auto cpu : reserved) bpf_map_delete_elem(inflight_fd_, &cpu);
+            reserved.clear();
+        }
+        if (!locked) return unavailable();
+        const std::uint64_t next_epoch = epoch_ + 1;
+        if (bpf_map_update_elem(epoch_fd_, &key, &next_epoch, 0) != 0) {
+            for (auto cpu : reserved) bpf_map_delete_elem(inflight_fd_, &cpu);
+            ++map_read_error_count_;
+            return unavailable();
+        }
+        pending_slot_ = epoch_ & 1;
+        pending_start_ns_ = active_start_ns_;
+        pending_end_ns_ = monotonic_ns();
+        active_start_ns_ = pending_end_ns_;
+        epoch_ = next_epoch;
+        pending_ = true;
+        // 尽早释放；后续写者只会写新槽，旧槽可无并发读出，不需读后清活动槽。
+        for (auto cpu : reserved) {
+            if (bpf_map_delete_elem(inflight_fd_, &cpu) != 0) ++map_read_error_count_;
+        }
+    }
+    std::vector<wake_histogram> values(cpus);
+    std::vector<wake_diagnostics> diagnostics(cpus);
+    if (bpf_map_lookup_elem(hist_fd_, &pending_slot_, values.data()) != 0 ||
+        bpf_map_lookup_elem(diagnostics_fd_, &key, diagnostics.data()) != 0) {
+        ++map_read_error_count_;
+        return unavailable();
+    }
+    SchedulerLatencyStats stats;
+    const bool valid = summarize_wakeup(values, stats);
+    for (const auto& diag : diagnostics) {
+        stats.diagnostics.duplicate += diag.duplicate;
+        stats.diagnostics.update_failed += diag.update_failed;
+        stats.diagnostics.map_full += diag.map_full;
+        stats.diagnostics.unmatched += diag.unmatched;
+        stats.diagnostics.invalid_latency += diag.invalid_latency;
+        stats.diagnostics.exit_cleanup += diag.exit_cleanup;
+        stats.diagnostics.rotation_drop += diag.rotation_drop;
+        stats.diagnostics.running_wakeup += diag.running_wakeup;
+    }
+    std::vector<wake_histogram> zeros(cpus);
+    if (bpf_map_update_elem(hist_fd_, &pending_slot_, zeros.data(), 0) != 0) {
+        ++map_read_error_count_;
+        return unavailable();
+    }
+    pending_ = false;
+    if (!valid) ++map_read_error_count_;
+    enqueue_latency(stats, valid, pending_start_ns_, pending_end_ns_);
+    return valid;
 }
 
 std::size_t SchedulerBpf::dropped_metric_count() const
@@ -174,6 +290,10 @@ void SchedulerBpf::enqueue_stats(
 void SchedulerBpf::cleanup()
 {
     // 先销毁 tracepoint link，再关闭 object，确保程序先卸载。
+    for (auto iterator = latency_links_.rbegin(); iterator != latency_links_.rend(); ++iterator) {
+        if (*iterator) bpf_link__destroy(*iterator);
+        *iterator = nullptr;
+    }
     if (link_ != nullptr) {
         bpf_link__destroy(link_);
         link_ = nullptr;
@@ -183,5 +303,7 @@ void SchedulerBpf::cleanup()
         object_ = nullptr;
     }
     counts_map_fd_ = -1;
+    epoch_fd_ = hist_fd_ = inflight_fd_ = diagnostics_fd_ = -1;
+    pending_ = false;
     previous_counts_.clear();
 }

@@ -1,0 +1,27 @@
+#pragma once
+#include "ebpf/tcp_counter_shared.h"
+#include <cstdint>
+#include <optional>
+#include <string>
+
+struct TcpRateDelta {
+    tcp_counter_value count{};
+    std::optional<double> retransmit_rate, reset_event_rate;
+    double elapsed_seconds{0};
+    std::string reason;
+};
+inline TcpRateDelta tcp_rate_delta(const tcp_counter_value& current,const tcp_counter_value& previous,
+                                  std::uint64_t start_ns,std::uint64_t end_ns,bool has_previous) {
+    TcpRateDelta result;
+    if(!has_previous) { result.reason="first_sample"; return result; }
+    if(end_ns<=start_ns || end_ns-start_ns>5000000000ULL) { result.reason="invalid_interval"; return result; }
+    result.elapsed_seconds=(end_ns-start_ns)/1000000000.0;
+    if(current.retransmit<previous.retransmit || current.reset_sent<previous.reset_sent ||
+       current.reset_received<previous.reset_received) { result.reason="counter_reset"; return result; }
+    result.count={current.retransmit-previous.retransmit,current.reset_sent-previous.reset_sent,
+                  current.reset_received-previous.reset_received};
+    result.retransmit_rate=result.count.retransmit/result.elapsed_seconds;
+    // 两个方向的事件数，不能解释成唯一连接或唯一RST包数量（loopback可出现两侧事件）。
+    result.reset_event_rate=(static_cast<double>(result.count.reset_sent)+result.count.reset_received)/result.elapsed_seconds;
+    return result;
+}
