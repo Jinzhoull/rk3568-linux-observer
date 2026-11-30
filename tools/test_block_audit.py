@@ -1,3 +1,4 @@
+# 组织 Block 关联审查的板端运行，收集 issue/complete 诊断与原始证据。
 """有界Block审查：先挂聚合探针，后运行专用文件负载；不触碰全局ftrace配置。"""
 import argparse
 import bisect

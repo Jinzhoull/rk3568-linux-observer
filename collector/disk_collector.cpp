@@ -1,3 +1,6 @@
+/*
+ * 逐行解析 /proc/diskstats，把累计扇区数乘 512 转为累计字节数。
+ */
 #include "collector/disk_collector.h"
 
 #include <fstream>

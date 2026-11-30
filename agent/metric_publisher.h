@@ -1,3 +1,6 @@
+/*
+ * 发布器抽象接口：接收一批 Metric，返回本次发布是否成功。
+ */
 #pragma once
 
 #include "agent/metric.h"

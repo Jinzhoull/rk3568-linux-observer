@@ -1,3 +1,4 @@
+# 解析目标编译器输出的布局标记，生成 Block BPF 读取 request 所需的头文件。
 file(READ "${INPUT}" assembly)
 set(definitions "/* Generated from the configured ARM64 BSP; do not edit. */\n#pragma once\n")
 foreach(field RQ_DATA_LEN_OFFSET RQ_CMD_FLAGS_OFFSET RQ_FLAGS_OFFSET RQ_DISK_OFFSET DISK_MAJOR_OFFSET DISK_MINOR_OFFSET RQ_FLUSH_SEQ_MASK RQ_OP_MASK RQ_OP_WRITE)

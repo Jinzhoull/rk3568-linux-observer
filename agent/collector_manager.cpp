@@ -1,3 +1,7 @@
+/*
+ * 按 CPU、Memory、Disk、Network 和可选 Process 的顺序采样并入队。
+ * CPU 消息同时附带前后两次采样的板端单调时钟区间。
+ */
 #include "agent/collector_manager.h"
 
 #include <utility>

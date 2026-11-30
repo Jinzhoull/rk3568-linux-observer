@@ -1,3 +1,4 @@
+# 窗口辅助函数和连续状态机：只消费新且顺序正确的窗口，重复窗口返回缓存结果。
 """诊断引擎的轻量窗口状态工具，不创建第二个规则引擎或线程。"""
 
 def window_of(metric):
@@ -44,6 +45,7 @@ class WindowGate:
         # 不把既有WARNING标志当成已经恢复；只保留供下一次有效正常窗口解释。
 
     def consume(self, window, signal):
+        # 同一源端窗口再次到来时，核对证据是否一致，不增加连续异常/恢复计数。
         if self.last == window:
             if self.invalidated:
                 return "UNKNOWN", "当前窗口已失效，等待新的有效窗口", False
@@ -61,6 +63,7 @@ class WindowGate:
         self.last_signal = signal
         self.invalidated = False
         recovered = False
+        # 新窗口证据齐全后，按 high/normal/weak 更新连续计数及告警状态。
         if signal == "high":
             self.high += 1
             self.low = 0

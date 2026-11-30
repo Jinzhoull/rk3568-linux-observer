@@ -1,3 +1,6 @@
+/*
+ * TCP 消息保存 CPU 槽位、累计计数、周期增量、速率与 RST 挂载可用性。
+ */
 #pragma once
 
 #include <cstdint>

@@ -1,3 +1,7 @@
+/*
+ * 内核 Block 路径：issue 记录 request 的首次时间，最终 complete 计算延迟并分桶。
+ * requeue 保留时间戳，merge 清理被合并项，部分完成及 WRITE flush 中间完成保留关联。
+ */
 #include <linux/bpf.h>
 #include <linux/errno.h>
 #include <bpf/bpf_helpers.h>
@@ -59,6 +63,7 @@ int handle_block_rq_issue(struct bpf_raw_tracepoint_args *ctx)
     audit_issue(rq);
 #endif
     __u64 *old = bpf_map_lookup_elem(&block_starts, &rq);
+    // 同一 request 已有有效起点时保留它，重复 issue 只累计诊断值。
     if (old) {
         if (now >= *old && now - *old <= WAKE_MAX_NS) {
             INC(d, duplicate_issue);
@@ -92,6 +97,7 @@ int handle_block_rq_complete(struct bpf_raw_tracepoint_args *ctx)
         INC(d, complete_lookup_fail_count);
         return 0;
     }
+    // 先复制关联起点，再读取 request 剩余字节；部分完成时不删除这条起点记录。
     __u64 started = *start;
     __u32 remaining = 0;
     __u32 completed = (__u32)ctx->args[2];
@@ -134,6 +140,7 @@ int handle_block_rq_complete(struct bpf_raw_tracepoint_args *ctx)
             }
         }
     }
+    // 走到这里表示本次已被认定为逻辑最终完成，消费并删除该请求的起点。
     bpf_map_delete_elem(&block_starts, &rq);
 #ifdef BLOCK_IO_AUDIT
     audit_final(rq, now);
@@ -143,6 +150,7 @@ int handle_block_rq_complete(struct bpf_raw_tracepoint_args *ctx)
         return 0;
     }
     INC(d, complete_lookup_success_count);
+    // 关联已完成，下面把这个延迟样本提交到当前 CPU 的活动直方图。
     __u32 cpu = bpf_get_smp_processor_id();
     __u32 flag = 1;
     __u32 zero = 0;
@@ -152,6 +160,7 @@ int handle_block_rq_complete(struct bpf_raw_tracepoint_args *ctx)
     }
     // 与Scheduler相同的Hash预留+代次协议；先预留，后读取代次。
     __u64 *epoch = bpf_map_lookup_elem(&block_epoch, &zero);
+    // 取得当前代号最低位，选择本次要写入的直方图槽。
     __u32 slot = 0;
     if (epoch)
         slot = *epoch & 1;

@@ -1,3 +1,6 @@
+/*
+ * 从两个计数快照和单调时间区间计算增量及 events/s，首次/回退/无效区间不产生速率。
+ */
 #pragma once
 #include "ebpf/tcp_counter_shared.h"
 #include <cstdint>
@@ -36,6 +39,7 @@ inline TcpRateDelta tcp_rate_delta(const tcp_counter_value& current,
         return result;
     }
 
+    // 通过有效性检查后，各累计计数相减得到本窗口事件数。
     result.count.retransmit = current.retransmit - previous.retransmit;
     result.count.reset_sent = current.reset_sent - previous.reset_sent;
     result.count.reset_received = current.reset_received - previous.reset_received;

@@ -1,3 +1,6 @@
+/*
+ * 聚合器接口：保存队列及可选发布器的引用，每次 flush 排空当前消息。
+ */
 #pragma once
 
 #include "agent/metric.h"

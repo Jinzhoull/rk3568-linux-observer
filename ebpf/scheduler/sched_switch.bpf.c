@@ -1,3 +1,7 @@
+/*
+ * 调度内核路径：wakeup 按目标 TID 记起点，switch-in 查找并计算唤醒到运行耗时。
+ * 同时统计每 CPU 的切换总数，退出时删除对应 TID 的未完成关联。
+ */
 #include <linux/bpf.h>
 #include <linux/errno.h>
 #include <bpf/bpf_helpers.h>
@@ -117,6 +121,7 @@ int handle_sched_switch(struct switch_context *context)
     if (count != 0)
         *count += 1;
 
+    // next_pid 是即将切入运行的任务 TID，用它查找对应唤醒时间。
     __u32 tid = context->next_pid;
     struct wake_diagnostics *diag = bpf_map_lookup_elem(&wake_diagnostics, &key);
     __u32 previous = context->prev_pid;
@@ -133,6 +138,7 @@ int handle_sched_switch(struct switch_context *context)
         return 0;
     }
     __u64 started = *start, now = bpf_ktime_get_ns();
+    // 起点读入局部值后立即消费关联，本次 switch-in 最多生成一个延迟样本。
     bpf_map_delete_elem(&wake_starts, &tid);
     if (now < started || now - started > WAKE_MAX_NS) {
         if (diag) __sync_fetch_and_add(&diag->invalid_latency, 1);
@@ -140,6 +146,7 @@ int handle_sched_switch(struct switch_context *context)
     }
     __u64 latency = now - started;
     __u32 cpu = bpf_get_smp_processor_id(), reserved = 1;
+    // 预留失败时只增加换代丢弃计数，不在事件回调里等待用户态释放。
     if (bpf_map_update_elem(&wake_inflight, &cpu, &reserved, BPF_NOEXIST) != 0) {
         if (diag) __sync_fetch_and_add(&diag->rotation_drop, 1);
         return 0;

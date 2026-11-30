@@ -1,3 +1,6 @@
+/*
+ * 以 BPF helper 替身调用调度处理函数，检查 TID 关联及异常路径。
+ */
 /* 直接执行生产BPF C的处理函数，helper由本机内存Map替代；不冒充内核verifier测试。 */
 #include <assert.h>
 #include <string.h>

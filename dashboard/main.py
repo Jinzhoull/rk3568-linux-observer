@@ -1,3 +1,4 @@
+# 解析 GUI/规则参数，创建 Qt 应用和主窗口，进入 GUI 事件循环。
 """Ubuntu 桌面入口：python3 dashboard/main.py；不需要 IDE 托管 GUI。"""
 
 import signal

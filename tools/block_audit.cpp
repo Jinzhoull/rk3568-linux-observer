@@ -1,3 +1,6 @@
+/*
+ * 加载 Block 审查程序并提取审查 Map，输出请求生命周期诊断。
+ */
 // 临时聚合探针：只运行指定秒数，退出时输出分类和每类栈，不输出逐事件日志。
 #include "tools/block_audit_shared.h"
 #include <bpf/libbpf.h>

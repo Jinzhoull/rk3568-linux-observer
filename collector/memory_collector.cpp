@@ -1,3 +1,6 @@
+/*
+ * 从 /proc/meminfo 提取三个内存字段，total 非零后更新有效快照。
+ */
 #include "collector/memory_collector.h"
 
 #include <fstream>

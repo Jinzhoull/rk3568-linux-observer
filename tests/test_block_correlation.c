@@ -1,3 +1,6 @@
+/*
+ * 检查 Block request 的首次 issue、部分/最终完成、flush 及诊断分支。
+ */
 /* 执行生产BPF C处理函数；内存helper不替代真实verifier/板端测试。 */
 #define BPF_BLOCK_TEST
 #include <assert.h>

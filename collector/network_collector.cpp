@@ -1,3 +1,6 @@
+/*
+ * 跳过 /proc/net/dev 的两行标题，按冒号分离接口名并解析 RX/TX 字段。
+ */
 #include "collector/network_collector.h"
 
 #include <fstream>

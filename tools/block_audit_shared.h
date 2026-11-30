@@ -1,3 +1,6 @@
+/*
+ * Block 审查内核/用户态共享的键、事件计数及调用栈相关结构。
+ */
 #pragma once
 #include <linux/types.h>
 // 有界聚合分类，不逐事件输出，不向Metric协议增加指标。

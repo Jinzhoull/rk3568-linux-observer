@@ -1,3 +1,4 @@
+# 测试用 Metric 样本构造函数，为各测试提供可控输入。
 """仅用于测试的明确分布/计数，不用于生产采集或实机报告。"""
 import json
 from dashboard.metric_parser import parse_metric, WAKE_BUCKET_UPPER_US, histogram_percentile

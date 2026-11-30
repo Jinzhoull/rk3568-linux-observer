@@ -1,3 +1,6 @@
+/*
+ * 原生测试使用的 BPF helper 替身声明，仅为主机测试提供调用入口。
+ */
 #pragma once
 /* 只在本机单元测试的-I路径中生效；生产构建使用真实libbpf头文件。 */
 #define SEC(name)

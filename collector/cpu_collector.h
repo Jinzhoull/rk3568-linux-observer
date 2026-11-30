@@ -1,3 +1,7 @@
+/*
+ * CPU 快照包含 /proc/stat 七个累计字段及本周期 usage/iowait 比例。
+ * cpu_interval 校验相邻计数，再计算增量；interval_valid 标识比例是否可使用。
+ */
 #pragma once
 
 #include "collector/collector.h"
@@ -26,6 +30,7 @@ inline bool cpu_interval(CpuMetrics& current,const CpuMetrics& previous)
                                  current.iowait,current.irq,current.softirq};
     const unsigned long long b[]={previous.user,previous.nice,previous.system,previous.idle,
                                  previous.iowait,previous.irq,previous.softirq};
+    // total 累加七项增量；idle 累加 idle+iowait，wait 单独保存 iowait 增量。
     unsigned long long total=0, idle=0, wait=0;
     for(unsigned int i=0;i<7;++i) {
         if(a[i]<b[i] || a[i]-b[i]>std::numeric_limits<unsigned long long>::max()-total) return false;

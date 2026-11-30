@@ -1,3 +1,6 @@
+/*
+ * 声明事件循环持有的三个 fd、外部回调表，以及启动、注册和退出接口。
+ */
 #pragma once
 
 #include <cstdint>

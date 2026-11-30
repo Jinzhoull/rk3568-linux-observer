@@ -1,3 +1,7 @@
+/*
+ * 加载调度 BPF 程序并读取上下文切换累计值，每周期输出差分值与总计。
+ * 唤醒延迟使用 epoch 换槽协议，旧槽汇总后清零，并随 Metric 上报采样窗口。
+ */
 #include "ebpf/scheduler/scheduler_bpf.h"
 
 #include <bpf/libbpf.h>
@@ -72,7 +76,7 @@ void SchedulerBpf::start(const std::string& object_path)
         throw libbpf_error("Unable to open scheduler BPF object", open_error);
     }
 
-    int result = bpf_object__load(object_);
+    int result = bpf_object__load(object_); // 加载时创建 Map 并验证程序。
     if (result != 0) {
         cleanup();
         throw libbpf_error("Unable to load scheduler BPF object", result);
@@ -102,7 +106,7 @@ void SchedulerBpf::start(const std::string& object_path)
         throw std::runtime_error("Unable to find scheduler switch count map");
     }
 
-    const int possible_cpu_count = libbpf_num_possible_cpus();
+    const int possible_cpu_count = libbpf_num_possible_cpus(); // per-CPU Map 的读缓冲要覆盖所有可能的 CPU。
     if (possible_cpu_count <= 0 || possible_cpu_count > 4096) {
         cleanup();
         throw std::runtime_error("Unable to determine possible CPU count");

@@ -1,3 +1,4 @@
+# QThread 内运行 TCP Server，把字节流按换行拆成完整 JSON，再通过 Qt 信号交给 GUI。
 """Dashboard 是 TCP Server；单个 QThread 接收数据，Qt 信号交给 GUI。"""
 
 import socket
@@ -73,6 +74,7 @@ class TcpMetricServer(QThread):
                 continue
             if not chunk:
                 return  # EOF；未结束的半行属于当前连接，不带到下一连接。
+            # 把本次字节追加到当前连接的残留缓冲区；未遇到换行的后缀留到下次 recv。
             pending.extend(chunk)
             batch = []
             last_error = None
@@ -83,6 +85,7 @@ class TcpMetricServer(QThread):
                 if end > self.MAX_LINE_BYTES:
                     raise ValueError("JSON 行超过 1 MiB")
                 line = bytes(pending[:end])
+                # 删掉已取出的整行及换行符，循环继续提取本次粘在一起的后续行。
                 del pending[:end + 1]
                 if not line.strip():
                     continue

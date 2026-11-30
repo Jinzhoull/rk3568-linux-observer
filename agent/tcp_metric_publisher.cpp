@@ -1,3 +1,7 @@
+/*
+ * 将 Metric 编码为逐行 JSON，通过非阻塞 socket 发送；poll 等待连接或可写事件。
+ * 发送偏移 sent 跟踪已写字节；失败后关闭连接，下个采样批次再次尝试。
+ */
 #include "agent/tcp_metric_publisher.h"
 
 #include <algorithm>
@@ -18,7 +22,7 @@
 
 namespace
 {
-// 单次连接或发送等待最多 1 秒，避免阻塞 EventLoop。
+// socket 等待使用 1 秒超时参数；发送重试按本批 deadline 计算剩余等待时间。
 constexpr int socket_timeout_ms = 1000;
 
 // 将 socket 置为非阻塞，connect/send 均由 poll 配合完成。
@@ -340,6 +344,7 @@ bool TcpMetricPublisher::connect_if_needed()
 
         if (connect_result == -1 && errno == EINPROGRESS &&
             wait_for_socket_event(fd, POLLOUT, socket_timeout_ms)) {
+            // 可写就绪后再读取 SO_ERROR；值为 0 才把这个 fd 保存为已连接。
             int socket_error = 0;
             socklen_t error_size = sizeof(socket_error);
             if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &socket_error, &error_size) == 0 &&
@@ -351,6 +356,7 @@ bool TcpMetricPublisher::connect_if_needed()
         close(fd);
     }
 
+    // 释放地址候选链表，socket_fd_ 仅保存已成功连接的候选 fd。
     freeaddrinfo(addresses);
     if (socket_fd_ == -1) {
         ++tcp_connect_failed_count_;
@@ -361,6 +367,7 @@ bool TcpMetricPublisher::connect_if_needed()
 bool TcpMetricPublisher::send_all(const std::string& data)
 {
     std::size_t sent = 0;
+    // 保存本次等待或发送的截止时刻，重试时只使用剩余时间。
     const auto deadline = std::chrono::steady_clock::now() +
                           std::chrono::milliseconds(socket_timeout_ms);
     while (sent < data.size()) {
@@ -368,6 +375,7 @@ bool TcpMetricPublisher::send_all(const std::string& data)
                                     data.data() + sent,
                                     data.size() - sent,
                                     MSG_NOSIGNAL);
+        // send 返回本次写入 socket 的字节数。下次从 sent 处继续。
         if (result > 0) {
             sent += static_cast<std::size_t>(result);
             continue;

@@ -1,3 +1,6 @@
+/*
+ * 读取 /proc/stat 总 CPU 行，解析累计 tick，保存当前样本作为下一周期基线。
+ */
 #include "collector/cpu_collector.h"
 
 #include <fstream>

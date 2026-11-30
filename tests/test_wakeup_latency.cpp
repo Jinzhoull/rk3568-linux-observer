@@ -1,3 +1,6 @@
+/*
+ * 测试调度延迟分布的空样本、分桶和分位数汇总。
+ */
 #include "ebpf/scheduler/wakeup_latency_stats.h"
 #include <cassert>
 #include <iostream>

@@ -1,3 +1,7 @@
+/*
+ * 加载并挂载 Block raw tracepoint 程序，周期读取直方图与诊断计数。
+ * 本周期诊断计数相较上次是否增长，用于设置 quality_ok 并封装 Metric。
+ */
 #include "ebpf/block_io_bpf.h"
 #include <bpf/libbpf.h>
 #include <sys/resource.h>
@@ -5,6 +9,7 @@
 #include <utility>
 
 BlockIOBpf::~BlockIOBpf() { cleanup(); }
+// 提高 memlock 限额，打开/加载 ELF，找到 Map 并逐个挂载程序。
 void BlockIOBpf::start(const std::string& path) {
     if(object_) throw std::logic_error("Block module already started");
     rlimit limit{RLIM_INFINITY,RLIM_INFINITY};
@@ -35,6 +40,7 @@ void BlockIOBpf::start(const std::string& path) {
         links_[i]=link;
     }
 }
+// 读取所有 CPU 的累计诊断值，按字段相加写入 result。
 bool BlockIOBpf::read_diagnostics(BlockIODiagnosticStats& result) {
     std::vector<block_diagnostics> values(cpus_);
     const std::uint32_t zero=0;
@@ -47,6 +53,7 @@ bool BlockIOBpf::read_diagnostics(BlockIODiagnosticStats& result) {
     }
     return true;
 }
+// 读取一个冻结窗口，补充诊断质量和兼容字段，然后将结果放入 Metric 队列。
 bool BlockIOBpf::collect() {
     BlockIOStats stats;
     bool available=histogram_.read(stats);
@@ -57,6 +64,7 @@ bool BlockIOBpf::collect() {
         stats.max_latency_us=stats.max_us.value_or(0);
         const auto& d=stats.diagnostics;
         const auto& p=previous_diagnostics_;
+        // 下列累计诊断字段本周期均未增加时，quality_ok 为 true。
         stats.quality_ok=(d.block_unmatched_complete_count==p.block_unmatched_complete_count &&
             d.block_start_map_update_fail_count==p.block_start_map_update_fail_count &&
             d.read_failed==p.read_failed && d.stale==p.stale && d.rotation_drop==p.rotation_drop &&
@@ -68,6 +76,7 @@ bool BlockIOBpf::collect() {
     if(metric_queue_.push(std::move(metric))==PushResult::DroppedFull) ++dropped_;
     return available;
 }
+// 逆序销毁挂载 link，再关闭 BPF object 并重置保存的 fd。
 void BlockIOBpf::cleanup() {
     for(auto it=links_.rbegin();it!=links_.rend();++it) {
         if(*it) bpf_link__destroy(*it);

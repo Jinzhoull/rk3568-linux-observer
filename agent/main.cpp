@@ -1,3 +1,7 @@
+/*
+ * Agent 入口：创建容量 32 的指标队列、CollectorManager、Publisher 和 EventLoop。
+ * 每次定时回调依次采集 /proc、读取已启用 BPF 统计，再调用 aggregator.flush 上传。
+ */
 #include "agent/collector_manager.h"
 #include "agent/metrics_aggregator.h"
 #include "ebpf/block_io_bpf.h"
@@ -91,6 +95,7 @@ int main(int argc, char* argv[])
         return 1;
     }
 
+    // 创建队列和采集/发送对象；这些对象均由主线程使用。
     BoundedQueue<Metric> metric_queue(32);
     CollectorManager collector_manager(metric_queue, options.pid, options.show_process);
     TcpMetricPublisher metric_publisher(LINUX_OBSERVER_TCP_SERVER_HOST,
@@ -154,6 +159,7 @@ int main(int argc, char* argv[])
             if (block_io_bpf_started) {
                 block_io_bpf.collect();
             }
+            // 采集消息已全部入队，现在排空本批队列并尝试一次 TCP 发布。
             aggregator.flush();
         });
 

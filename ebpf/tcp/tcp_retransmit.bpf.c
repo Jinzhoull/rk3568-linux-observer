@@ -1,3 +1,6 @@
+/*
+ * TCP tracepoint 处理程序：事件触发时只增加当前 CPU 的相应累计计数。
+ */
 #include <linux/bpf.h>
 #include <bpf/bpf_helpers.h>
 #include "ebpf/tcp_counter_shared.h"

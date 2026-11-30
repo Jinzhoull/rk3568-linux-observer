@@ -1,3 +1,4 @@
+# eBPF 显示控件：展示切换计数、调度分布、TCP 与 Block 指标及不可用状态。
 """展示低频 eBPF 周期统计；数值无需再做差分或累计。"""
 
 from PyQt5.QtCore import Qt

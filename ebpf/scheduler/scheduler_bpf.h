@@ -1,3 +1,6 @@
+/*
+ * Scheduler 用户态加载器：持有挂载 link、per-CPU 计数及延迟双缓冲读取状态。
+ */
 #pragma once
 
 #include "agent/metric.h"

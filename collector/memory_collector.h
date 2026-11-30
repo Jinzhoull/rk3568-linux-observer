@@ -1,3 +1,6 @@
+/*
+ * 内存快照以 KiB 保存 Total、Available、Free，采集器提供最近值与有效标志。
+ */
 #pragma once
 
 #include "collector/collector.h"

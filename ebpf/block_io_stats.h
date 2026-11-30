@@ -1,3 +1,6 @@
+/*
+ * Block I/O 的延迟分布、兼容标量及 request 关联诊断计数。
+ */
 #pragma once
 #include <linux/types.h>
 // 单一字段清单，使BPF/用户态/序列化一致；以下全是生命周期累计诊断。

@@ -1,3 +1,7 @@
+/*
+ * 创建 epoll、1 秒周期 timerfd 和退出 eventfd，把可读事件分发给对应处理逻辑。
+ * run 在当前线程执行回调；request_stop 和信号处理路径通过 eventfd 唤醒 epoll_wait。
+ */
 #include "agent/event_loop.h"
 
 #include <cerrno>
@@ -136,6 +140,7 @@ void EventLoop::run(const std::function<void()>& timer_callback)
                     continue;
                 }
 
+                // 一次读取会消费累计到期次数；这里仅执行一次回调，不循环补采 expirations 次。
                 timer_callback();
                 continue;
             }

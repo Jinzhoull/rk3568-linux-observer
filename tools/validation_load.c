@@ -1,3 +1,6 @@
+/*
+ * 验证用负载程序：由参数选择专用文件 I/O、loopback RST 或正常 FIN 场景。
+ */
 #define _GNU_SOURCE
 /* 有界实机测试负载：只创建专用新文件或自己的loopback连接，不修改物理网络。 */
 #include <arpa/inet.h>

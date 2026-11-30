@@ -1,3 +1,6 @@
+/*
+ * 独立 TCP 文本接收器：监听端口、接受 Agent，缓存字节并逐行打印 JSON。
+ */
 #include <cerrno>
 #include <csignal>
 #include <cstdlib>

@@ -1,3 +1,6 @@
+/*
+ * 上下文切换周期计数；cpu=-1 表示所有 CPU 的汇总，其他非负值表示对应 CPU。
+ */
 #pragma once
 
 #include <cstdint>

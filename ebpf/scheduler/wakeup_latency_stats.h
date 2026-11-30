@@ -1,3 +1,6 @@
+/*
+ * 调度延迟用户态统计结构与汇总包装，复用公共延迟分布算法。
+ */
 #pragma once
 #include "ebpf/latency_distribution.h"
 static_assert(sizeof(wake_histogram) == 232, "wakeup histogram ABI");

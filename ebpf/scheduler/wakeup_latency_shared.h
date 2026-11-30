@@ -1,3 +1,6 @@
+/*
+ * BPF/C/C++ 共用 ABI：26 个延迟桶、最大关联年龄、直方图和诊断字段。
+ */
 #pragma once
 
 /* C/BPF 与 C++ 共用的固定 ABI；不依赖 BTF、CO-RE 或 vmlinux.h。 */

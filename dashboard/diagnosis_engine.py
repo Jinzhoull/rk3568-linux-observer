@@ -1,3 +1,5 @@
+# 保存每种指标的最新值和有限窗口历史，同窗配对后评估 CPU、I/O 与网络规则。
+# 分别维护连续异常和恢复状态，输出各规则证据、原因和总状态。
 """保存最近指标并执行固定规则；只由 GUI 线程调用，无额外诊断线程。"""
 
 import math
@@ -120,6 +122,7 @@ class DiagnosisEngine:
         cpu = metric.data.get("cpu", -1) if metric.type in (
             "scheduler_stats", "tcp_retransmit_stats") else -1
         key = (metric.type, cpu)
+        # 每个来源槽分别保留最新消息；-1 总计与各个 CPU 槽不会互相覆盖。
         # 滑动保存最多8个源端窗口，只用于5秒新鲜度内的对齐，绝不相加成虚假窗口。
         window = window_of(metric)
         arrived = now
@@ -216,6 +219,7 @@ class DiagnosisEngine:
         io_rule, io_issue = self._io_rule(block, io_cpu, block_quality, io_cpu_quality)
         tcp, tcp_quality = self._snapshot("tcp_retransmit_stats", -1, now)
         net_rule, net_issue = self._network_rule(tcp, tcp_quality)
+        # 收集三条规则的独立结果，再由确认异常与缺失原因计算总状态。
         rules = [cpu_rule, io_rule, net_rule]
         issues = [issue for issue in (cpu_issue, io_issue, net_issue) if issue is not None]
         unknown = ["{}：{}".format(item.rule_name, item.reason)
@@ -288,6 +292,7 @@ class DiagnosisEngine:
             self._cpu_high_windows = 0
             self._cpu_last_window = None
         recovered = self._cpu_warning and status == "NORMAL"
+        # 记住 CPU 规则的上一告警状态，用于在有效正常窗中报告 recovered。
         if status == "WARNING":
             self._cpu_warning = True
         elif status == "NORMAL":
@@ -308,6 +313,7 @@ class DiagnosisEngine:
             return current, quality
         candidates = [(value, arrived) for value, arrived in self._history.get((metric_type, -1), [])
                       if 0 <= now-arrived <= STALE_AFTER_SECONDS and aligned(value, anchor, self.max_window_skew_ns)]
+        # 候选均在时效内且两端对齐，选择结束时间最接近目标窗口的一项。
         if candidates:
             value, arrived = min(candidates, key=lambda entry: abs(window_of(entry[0])[1]-window_of(anchor)[1]))
             quality = dict(quality, age_seconds=now-arrived, reason="", fresh=True)

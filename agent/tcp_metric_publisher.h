@@ -1,3 +1,6 @@
+/*
+ * TCP 发布器接口：延迟建立连接，批量编码 JSON，记录连接/发送失败次数。
+ */
 #pragma once
 
 #include "agent/metric_publisher.h"

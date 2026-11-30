@@ -1,3 +1,6 @@
+/*
+ * 汇总各 CPU 的直方图，校验样本数与最大值，计算微秒均值和近似分位数。
+ */
 #pragma once
 // Scheduler/Block共用分桶ABI和近似分位数算法，避免两种统计口径。
 #include "ebpf/scheduler/wakeup_latency_shared.h"
@@ -17,8 +20,10 @@ inline std::uint64_t wake_bucket_upper_us(unsigned int bucket) {
 }
 inline std::optional<double> wake_percentile(const LatencyDistribution& stats, unsigned int percent) {
     if (!stats.sample_count || !percent || percent > 100 || !stats.max_us) return std::nullopt;
+    // 计算向上取整的样本排名；分开商和余数，避免直接 count*percent 溢出。
     auto rank = (stats.sample_count / 100) * percent + ((stats.sample_count % 100) * percent + 99) / 100;
     std::uint64_t cumulative = 0;
+    // 桶从短延迟到长延迟累加，第一个覆盖目标排名的桶就是该分位数所在桶。
     for (unsigned int i = 0; i < WAKE_BUCKETS; ++i) {
         cumulative += stats.histogram[i];
         if (cumulative >= rank) return std::min<double>(wake_bucket_upper_us(i), *stats.max_us);
@@ -32,6 +37,7 @@ inline bool summarize_histogram(const std::vector<wake_histogram>& per_cpu, Late
         if (value > std::numeric_limits<std::uint64_t>::max() - target) return false;
         target += value; return true;
     };
+    // 逐 CPU 检查桶总数、sum/max 约束，随后将合法统计累加到 out。
     for (const auto& cpu : per_cpu) {
         std::uint64_t count = 0; unsigned int last = 0;
         for (unsigned int i = 0; i < WAKE_BUCKETS; ++i) {
@@ -47,6 +53,7 @@ inline bool summarize_histogram(const std::vector<wake_histogram>& per_cpu, Late
         max_ns = std::max<std::uint64_t>(max_ns, cpu.max_ns);
     }
     if (out.sample_count) {
+        // sum 使用纳秒累计，均值和最大值在对外输出前换算为微秒。
         out.avg_us = static_cast<double>(sum_ns) / out.sample_count / 1000.0;
         out.max_us = max_ns / 1000.0;
         out.p50_us = wake_percentile(out, 50); out.p95_us = wake_percentile(out, 95);

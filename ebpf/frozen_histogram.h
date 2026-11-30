@@ -1,3 +1,7 @@
+/*
+ * 用户态双槽直方图读取器：预留所有 CPU，切换 epoch，释放预留，再读并清旧槽。
+ * pending 保存尚未完成读取/清零的旧槽，失败后下次继续处理同一槽。
+ */
 #pragma once
 #include "ebpf/latency_distribution.h"
 #include <linux/bpf.h>
@@ -17,6 +21,7 @@ inline std::uint64_t metric_monotonic_ns() {
 class FrozenHistogram {
 public:
     bool init(int epoch_fd, int hist_fd, int busy_fd, std::size_t cpus) {
+        // 保存三个 Map fd 与 possible CPU 槽数，首次使用第 1 代（槽 1）。
         epoch_fd_ = epoch_fd;
         hist_fd_ = hist_fd;
         busy_fd_ = busy_fd;

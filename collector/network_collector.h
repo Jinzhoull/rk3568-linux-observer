@@ -1,3 +1,6 @@
+/*
+ * 每个接口记录累计 RX/TX 字节与包数，提供当前及上一次快照。
+ */
 #pragma once
 
 #include "collector/collector.h"

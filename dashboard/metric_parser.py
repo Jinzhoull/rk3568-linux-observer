@@ -1,3 +1,5 @@
+# 接收完整 JSON 行，校验类型、单位、范围及分布一致性，返回 Python Metric。
+# 已知类型的坏样本会携带内部失效通知，使诊断引擎清除同源旧数据。
 """解析 Observer 已有的 JSON；仅在 PC 端校验，不改变发送协议。"""
 
 import json
@@ -38,6 +40,7 @@ def histogram_percentile(histogram, count, maximum, percent):
     """与Agent相同的nearest-rank桶上界近似；空窗口没有分位数。"""
     if not count:
         return None
+    # nearest-rank 使用向上取整的样本排名，例如 100 个样本的 P95 取第 95 项所在桶。
     rank = (count * percent + 99) // 100
     cumulative = 0
     for upper, samples in zip(WAKE_BUCKET_UPPER_US, histogram):

@@ -1,3 +1,7 @@
+/*
+ * 把队列中的 Metric 移入局部 batch；配置发布器时上传，否则打印文本。
+ * batch 只包含本次取出的消息，发送失败时不会重新放回队列。
+ */
 #include "agent/metrics_aggregator.h"
 
 #include <iomanip>
@@ -185,6 +189,7 @@ void MetricsAggregator::flush()
         return;
     }
 
+    // 配置发布器时直接走网络分支，下面的终端打印分支本次不会执行。
     if (metric_publisher_ != nullptr) {
         if (!metric_publisher_->publish(batch)) {
             std::cerr << "Unable to publish metric batch" << std::endl;

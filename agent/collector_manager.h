@@ -1,3 +1,6 @@
+/*
+ * 持有 /proc 采集器；collect 将本周期各类数据封装成 Metric 放入共享队列。
+ */
 #pragma once
 
 #include "collector/cpu_collector.h"

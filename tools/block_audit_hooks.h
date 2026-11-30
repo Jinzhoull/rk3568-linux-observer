@@ -1,3 +1,6 @@
+/*
+ * 审查专用 hook：在 Block 生产逻辑的 issue、最终完成和未匹配路径记录事件。
+ */
 #pragma once
 #include "tools/block_audit_shared.h"
 struct bpf_map_def SEC("maps") aud_stacks = {

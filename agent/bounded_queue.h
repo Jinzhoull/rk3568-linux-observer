@@ -1,3 +1,7 @@
+/*
+ * 带互斥锁的固定容量 FIFO；push 非阻塞，满载时拒绝本次新消息。
+ * try_pop 立即返回，wait_and_pop 等待；shutdown 禁止入队并唤醒等待者。
+ */
 #pragma once
 
 #include <condition_variable>

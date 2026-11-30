@@ -1,3 +1,4 @@
+# 为 CMake 指定目标 ARM64 编译器、sysroot 以及交叉编译查找规则。
 set(CMAKE_SYSTEM_NAME Linux)
 set(CMAKE_SYSTEM_PROCESSOR aarch64)
 

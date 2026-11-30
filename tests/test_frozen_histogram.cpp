@@ -1,3 +1,6 @@
+/*
+ * 模拟 Map 操作与换代过程，检查冻结旧槽读取及失败重试。
+ */
 // 用户态换代协议的系统调用替身测试，不替代ARM64内核并发验证。
 #include "ebpf/frozen_histogram.h"
 #include <cassert>

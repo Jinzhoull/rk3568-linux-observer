@@ -1,3 +1,4 @@
+# 内存显示控件：展示 Total、Available 和以 Total-Available 计算的使用量。
 """内存面板：以 total - available 计算使用量，而不是 total - free。"""
 
 from PyQt5.QtWidgets import QFormLayout, QGroupBox, QLabel, QProgressBar, QVBoxLayout

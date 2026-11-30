@@ -1,3 +1,6 @@
+/*
+ * 每个磁盘记录累计读写次数与字节数；同时保留上一份设备列表。
+ */
 #pragma once
 
 #include "collector/collector.h"

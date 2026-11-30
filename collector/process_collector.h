@@ -1,3 +1,6 @@
+/*
+ * 指定 PID 的进程快照：累计 CPU tick/秒、RSS KiB 和线程数。
+ */
 #pragma once
 
 #include "collector/collector.h"

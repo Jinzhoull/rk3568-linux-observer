@@ -1,3 +1,6 @@
+/*
+ * TCP BPF 加载器：管理挂载链接、Map fd、上次快照和当前窗口起点。
+ */
 #pragma once
 
 #include "agent/metric.h"

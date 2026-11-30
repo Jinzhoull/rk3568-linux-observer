@@ -1,3 +1,4 @@
+# 主窗口接收 Metric 批次，更新历史、控件和规则引擎，并用定时器刷新新鲜度。
 """主窗口：通过 Qt queued signal 在 GUI 线程消费接收线程的指标。"""
 
 import time
