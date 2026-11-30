@@ -1,8 +1,8 @@
 /*
  * 检查 CPU 差分、TCP 速率和公共统计数据的有效性条件。
  */
-#include "ebpf/tcp_rate.h"
-#include "ebpf/latency_distribution.h"
+#include "ebpf/tcp/tcp_rate.h"
+#include "ebpf/common/latency_distribution.h"
 #include "collector/cpu_collector.h"
 #include <cassert>
 #include <iostream>

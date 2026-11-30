@@ -6,8 +6,8 @@
 #include <linux/errno.h>
 #include <bpf/bpf_helpers.h>
 #include "block_request_layout.h"
-#include "ebpf/scheduler/wakeup_latency_shared.h"
-#include "ebpf/block_io_stats.h"
+#include "ebpf/common/latency_shared.h"
+#include "ebpf/block/block_io_stats.h"
 #ifdef BLOCK_IO_AUDIT
 #include "tools/block_audit_hooks.h"
 #endif

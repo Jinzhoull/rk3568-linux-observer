@@ -17,7 +17,7 @@ struct block_diagnostics {
 #undef BLOCK_FIELD
 };
 #ifdef __cplusplus
-#include "ebpf/latency_distribution.h"
+#include "ebpf/common/latency_distribution.h"
 using BlockIODiagnosticCounterValue = block_diagnostics;
 using BlockIODiagnosticStats = block_diagnostics;
 struct BlockIOStats : LatencyDistribution {

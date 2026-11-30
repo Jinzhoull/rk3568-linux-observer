@@ -3,7 +3,7 @@
  * pending 保存尚未完成读取/清零的旧槽，失败后下次继续处理同一槽。
  */
 #pragma once
-#include "ebpf/latency_distribution.h"
+#include "ebpf/common/latency_distribution.h"
 #include <linux/bpf.h>
 #include <cerrno>
 #include <time.h>

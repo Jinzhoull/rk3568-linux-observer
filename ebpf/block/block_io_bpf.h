@@ -2,8 +2,8 @@
  * Block 模块持有 BPF object、四个挂载 link、诊断 Map 和直方图读取器。
  */
 #pragma once
-#include "ebpf/block_io_stats.h"
-#include "ebpf/frozen_histogram.h"
+#include "ebpf/block/block_io_stats.h"
+#include "ebpf/common/frozen_histogram.h"
 #include "agent/metric.h"
 #include "agent/bounded_queue.h"
 #include <array>

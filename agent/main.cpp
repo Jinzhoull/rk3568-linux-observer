@@ -4,9 +4,9 @@
  */
 #include "agent/collector_manager.h"
 #include "agent/metrics_aggregator.h"
-#include "ebpf/block_io_bpf.h"
+#include "ebpf/block/block_io_bpf.h"
 #include "ebpf/scheduler/scheduler_bpf.h"
-#include "ebpf/tcp_retransmit_bpf.h"
+#include "ebpf/tcp/tcp_retransmit_bpf.h"
 #include "agent/event_loop.h"
 #include "agent/metric.h"
 #include "agent/bounded_queue.h"

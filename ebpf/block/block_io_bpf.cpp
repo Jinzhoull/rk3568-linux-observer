@@ -2,7 +2,7 @@
  * 加载并挂载 Block raw tracepoint 程序，周期读取直方图与诊断计数。
  * 本周期诊断计数相较上次是否增长，用于设置 quality_ok 并封装 Metric。
  */
-#include "ebpf/block_io_bpf.h"
+#include "ebpf/block/block_io_bpf.h"
 #include <bpf/libbpf.h>
 #include <sys/resource.h>
 #include <stdexcept>

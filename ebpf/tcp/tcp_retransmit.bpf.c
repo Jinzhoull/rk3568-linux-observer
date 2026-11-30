@@ -3,7 +3,7 @@
  */
 #include <linux/bpf.h>
 #include <bpf/bpf_helpers.h>
-#include "ebpf/tcp_counter_shared.h"
+#include "ebpf/tcp/tcp_counter_shared.h"
 
 /* RK3568 Linux 5.10.160 的 tcp_retransmit_skb tracepoint 上下文布局。 */
 struct tcp_retransmit_skb_context {

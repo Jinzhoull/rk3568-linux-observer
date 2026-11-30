@@ -1,8 +1,8 @@
 /*
  * 加载重传与 RST 程序，读取 per-CPU 累计 Map，计算各 CPU 和总计的周期速率。
  */
-#include "ebpf/tcp_retransmit_bpf.h"
-#include "ebpf/frozen_histogram.h"
+#include "ebpf/tcp/tcp_retransmit_bpf.h"
+#include "ebpf/common/frozen_histogram.h"
 #include <iostream>
 
 #include <bpf/libbpf.h>

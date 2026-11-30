@@ -4,7 +4,7 @@
 #pragma once
 
 #include <cstdint>
-#include "ebpf/tcp_rate.h"
+#include "ebpf/tcp/tcp_rate.h"
 
 struct TcpRetransmitStats
 {

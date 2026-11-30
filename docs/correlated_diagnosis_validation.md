@@ -6,7 +6,7 @@
 
 基于main / a401323的前两轮未提交工作区连续扩展，未git add/commit/push，未覆盖旧部署或旧报告。仍为单线程Agent：eBPF Map→timerfd→MetricQueue→Aggregator→TCP JSON newline→既有Dashboard/DiagnosisEngine。没有新数据库、事件存储平台或采集线程。
 
-本轮主要文件：Block raw程序/loader与共享分布/冻结读取器；TCP三计数与时间差分；CPU iowait区间；Publisher扩展现有payload；Dashboard parser/engine/window_rules/widget/CLI；原生与Python测试、实机负载/采样/重放工具。Scheduler统计逻辑保留，仅把共用分位数算法抽到 `ebpf/latency_distribution.h`。
+本轮主要文件：Block raw程序/loader与共享分布/冻结读取器；TCP三计数与时间差分；CPU iowait区间；Publisher扩展现有payload；Dashboard parser/engine/window_rules/widget/CLI；原生与Python测试、实机负载/采样/重放工具。Scheduler统计逻辑保留，仅把共用分位数算法抽到 `ebpf/common/latency_distribution.h`。
 
 ## 时间与状态定义
 

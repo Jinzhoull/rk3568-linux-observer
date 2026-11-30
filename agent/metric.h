@@ -9,10 +9,10 @@
 #include "collector/memory_collector.h"
 #include "collector/network_collector.h"
 #include "collector/process_collector.h"
-#include "ebpf/block_io_stats.h"
+#include "ebpf/block/block_io_stats.h"
 #include "ebpf/scheduler/scheduler_stats.h"
 #include "ebpf/scheduler/wakeup_latency_stats.h"
-#include "ebpf/tcp_retransmit_stats.h"
+#include "ebpf/tcp/tcp_retransmit_stats.h"
 
 #include <chrono>
 #include <variant>

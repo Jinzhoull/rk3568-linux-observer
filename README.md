@@ -26,6 +26,39 @@ linux_observer/
 
 原 `aggregate/`、`event/`、`metric/`、`queue/`、`transport/` 的文件已移入 `agent/`，文件名不变。只调整文件位置与引用路径，业务逻辑、传输协议、构建产物名称和部署方法不变。历史文档中的旧路径保留为当时记录，以本节和当前CMake为准。
 
+### eBPF 模块组织
+
+按“一个诊断模块一个目录”归类，内核程序、用户态加载器和数据定义放在一起；跨模块复用的统计代码集中到 `ebpf/common/`，不再散放在 `ebpf/` 根目录。
+
+```text
+ebpf/
+├── common/
+│   ├── latency_shared.h          # BPF/C/C++共用的分桶与数据布局
+│   ├── latency_distribution.h    # 直方图汇总、校验与近似分位数
+│   └── frozen_histogram.h        # 双缓冲统计窗口读取
+├── scheduler/
+│   ├── sched_switch.bpf.c
+│   ├── scheduler_bpf.cpp
+│   ├── scheduler_bpf.h
+│   ├── scheduler_stats.h
+│   └── wakeup_latency_stats.h
+├── tcp/
+│   ├── tcp_retransmit.bpf.c
+│   ├── tcp_retransmit_bpf.cpp
+│   ├── tcp_retransmit_bpf.h
+│   ├── tcp_retransmit_stats.h
+│   ├── tcp_counter_shared.h
+│   └── tcp_rate.h
+└── block/
+    ├── block_io.bpf.c
+    ├── block_io_bpf.cpp
+    ├── block_io_bpf.h
+    ├── block_io_stats.h
+    └── request_layout.c
+```
+
+原 `scheduler/wakeup_latency_shared.h` 由Scheduler和Block共同使用，现归为 `common/latency_shared.h`；只改文件名和引用，结构体、字段、Map布局和统计算法保持不变。项目根目录的 `common/` 仍仅放构建配置，与 `ebpf/common/` 的运行时共用代码区分。
+
 ## 系统架构
 
 ```text

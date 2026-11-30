@@ -3,7 +3,7 @@
  */
 #pragma once
 // Scheduler/Block共用分桶ABI和近似分位数算法，避免两种统计口径。
-#include "ebpf/scheduler/wakeup_latency_shared.h"
+#include "ebpf/common/latency_shared.h"
 #include <algorithm>
 #include <array>
 #include <cstdint>

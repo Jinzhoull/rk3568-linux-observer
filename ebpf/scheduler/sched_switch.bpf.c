@@ -5,7 +5,7 @@
 #include <linux/bpf.h>
 #include <linux/errno.h>
 #include <bpf/bpf_helpers.h>
-#include "ebpf/scheduler/wakeup_latency_shared.h"
+#include "ebpf/common/latency_shared.h"
 
 /* 已核对 RK3568 5.10.160 的 sched 事件 format。
  * pid/next_pid 是目标任务的 TID，不是 common_pid（唤醒者）。 */

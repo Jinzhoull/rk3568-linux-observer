@@ -80,7 +80,7 @@ add_custom_command(
         -o ${SCHED_BPF_OBJECT}
     DEPENDS
         ${SCHED_BPF_SOURCE}
-        ${CMAKE_CURRENT_SOURCE_DIR}/ebpf/scheduler/wakeup_latency_shared.h
+        ${CMAKE_CURRENT_SOURCE_DIR}/ebpf/common/latency_shared.h
     VERBATIM
 )
 
@@ -110,7 +110,7 @@ add_custom_command(
         -I${LIBBPF_INCLUDE_DIRS}
         -c ${TCP_RETRANSMIT_BPF_SOURCE}
         -o ${TCP_RETRANSMIT_BPF_OBJECT}
-    DEPENDS ${TCP_RETRANSMIT_BPF_SOURCE} ${CMAKE_CURRENT_SOURCE_DIR}/ebpf/tcp_counter_shared.h
+    DEPENDS ${TCP_RETRANSMIT_BPF_SOURCE} ${CMAKE_CURRENT_SOURCE_DIR}/ebpf/tcp/tcp_counter_shared.h
     VERBATIM
 )
 
@@ -170,8 +170,8 @@ add_custom_command(
     DEPENDS
         ${BLOCK_IO_BPF_SOURCE}
         ${CMAKE_CURRENT_BINARY_DIR}/block_request_layout.h
-        ${CMAKE_CURRENT_SOURCE_DIR}/ebpf/scheduler/wakeup_latency_shared.h
-        ${CMAKE_CURRENT_SOURCE_DIR}/ebpf/block_io_stats.h
+        ${CMAKE_CURRENT_SOURCE_DIR}/ebpf/common/latency_shared.h
+        ${CMAKE_CURRENT_SOURCE_DIR}/ebpf/block/block_io_stats.h
     VERBATIM
 )
 
@@ -186,9 +186,9 @@ add_executable(observer
     collector/memory_collector.cpp
     collector/network_collector.cpp
     collector/process_collector.cpp
-    ebpf/block_io_bpf.cpp
+    ebpf/block/block_io_bpf.cpp
     ebpf/scheduler/scheduler_bpf.cpp
-    ebpf/tcp_retransmit_bpf.cpp
+    ebpf/tcp/tcp_retransmit_bpf.cpp
     agent/event_loop.cpp
     agent/tcp_metric_publisher.cpp
 )
