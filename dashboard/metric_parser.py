@@ -112,8 +112,10 @@ def _validate_metric(data):
         # 采集失败的 JSON 只有公共字段，不能强制要求业务字段存在。
         return Metric(metric_type, timestamp, False, data)
 
-    if ("window_start_ns" in data or "window_end_ns" in data or metric_type == "scheduler_latency" or
-            metric_type == "block_io_stats" and "histogram" in data):
+    has_window = "window_start_ns" in data or "window_end_ns" in data
+    is_scheduler_latency = metric_type == "scheduler_latency"
+    is_block_distribution = metric_type == "block_io_stats" and "histogram" in data
+    if has_window or is_scheduler_latency or is_block_distribution:
         start = _number(data, "window_start_ns", integer=True, minimum=1)
         if _number(data, "window_end_ns", integer=True) <= start:
             raise MetricParseError("采样窗口必须满足 end > start")
@@ -149,7 +151,7 @@ def _validate_metric(data):
         _distribution(data, "wakeup_to_run")
     else:
         count = _number(data, "io_count", integer=True)
-        if "histogram" in data:
+        if is_block_distribution:
             _distribution(data, "block_first_issue_to_final_complete")
             if (count != data["sample_count"] or not isinstance(data.get("quality_ok"), bool) or
                     data.get("association") != "request_pointer_first_issue_to_final_complete"):
@@ -181,20 +183,29 @@ def _distribution(data, kind):
         raise MetricParseError("直方图数量或分桶上界不一致")
     names = ("avg_us", "p50_us", "p95_us", "p99_us", "max_us")
     if not count:
-        if any(name not in data or data[name] is not None for name in names):
-            raise MetricParseError("空延迟窗口必须使用null，不是0分位数")
-    else:
-        maximum = _number(data, "max_us", maximum=30000000)
-        max_bucket = next(index for index, upper in enumerate(WAKE_BUCKET_UPPER_US) if maximum <= upper)
-        if max(index for index, samples in enumerate(histogram) if samples) != max_bucket:
-            raise MetricParseError("最大延迟与最后非空桶不一致")
-        if _number(data, "avg_us") > maximum:
-            raise MetricParseError("平均延迟超过最大延迟")
-        for percent in (50, 95, 99):
-            value = _number(data, "p{}_us".format(percent))
-            expected = histogram_percentile(histogram, count, maximum, percent)
-            if not math.isclose(value, expected, rel_tol=1e-9, abs_tol=1e-6):
-                raise MetricParseError("分位数与直方图不一致")
+        for name in names:
+            if name not in data or data[name] is not None:
+                raise MetricParseError("空延迟窗口必须使用null，不是0分位数")
+        return
+
+    maximum = _number(data, "max_us", maximum=30000000)
+    for max_bucket, upper in enumerate(WAKE_BUCKET_UPPER_US):
+        if maximum <= upper:
+            break
+    last_nonempty_bucket = 0
+    for index, samples in enumerate(histogram):
+        if samples:
+            last_nonempty_bucket = index
+    if last_nonempty_bucket != max_bucket:
+        raise MetricParseError("最大延迟与最后非空桶不一致")
+    if _number(data, "avg_us") > maximum:
+        raise MetricParseError("平均延迟超过最大延迟")
+    for percent in (50, 95, 99):
+        value = _number(data, "p{}_us".format(percent))
+        expected = histogram_percentile(histogram, count, maximum, percent)
+        if not math.isclose(value, expected, rel_tol=1e-9, abs_tol=1e-6):
+            raise MetricParseError("分位数与直方图不一致")
+
 
 def _tcp_rates(data):
     if not isinstance(data.get("rate_valid"), bool) or not isinstance(data.get("reset_available"), bool):
