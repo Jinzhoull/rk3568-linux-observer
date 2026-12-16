@@ -7,6 +7,7 @@
 #include <sstream>
 #include <string>
 
+// 读取总 CPU 累计计数并尝试计算相邻两个样本的比例。读取失败时保留旧快照，同时把本轮标为无效。
 void CpuCollector::collect()
 {
     // /proc/stat 第一行以“cpu”开头，表示所有逻辑 CPU 的汇总。
@@ -47,6 +48,7 @@ const CpuMetrics& CpuCollector::metrics() const
     return metrics_;
 }
 
+// 报告最近一次文件读取与字段解析是否成功。区间百分比另由 CpuMetrics::interval_valid 标记。
 bool CpuCollector::is_valid() const
 {
     return valid_;

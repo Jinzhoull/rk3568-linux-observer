@@ -56,6 +56,7 @@ else()
     pkg_check_modules(LIBBPF REQUIRED IMPORTED_TARGET libbpf)
 endif()
 
+# 使用宿主机 clang 生成 eBPF ELF，include 来自板端 BSP 和 libbpf 开发目录。
 set(SCHED_BPF_SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/ebpf/scheduler/sched_switch.bpf.c)
 set(SCHED_BPF_OBJECT ${CMAKE_CURRENT_BINARY_DIR}/sched_switch.bpf.o)
 
@@ -124,6 +125,7 @@ set(RK3568_LAYOUT_COMPILER "${CMAKE_C_COMPILER}" CACHE FILEPATH "ARM64 compiler 
 if(NOT EXISTS "${RK3568_LAYOUT_COMPILER}")
     message(FATAL_ERROR "Set RK3568_LAYOUT_COMPILER to the ARM64 GCC compiler")
 endif()
+# 普通头文件与内核编译后生成的头文件均参与 request 布局提取。
 set(KERNEL_LAYOUT_INCLUDES)
 foreach(path
     ${RK3568_KERNEL_SOURCE}/arch/arm64/include
@@ -134,6 +136,7 @@ foreach(path
     ${RK3568_KERNEL_SOURCE}/include/uapi ${RK3568_KERNEL_OUTPUT}/include/generated/uapi)
     list(APPEND KERNEL_LAYOUT_INCLUDES -I${path})
 endforeach()
+# 先用 ARM64 编译器计算 request 布局，再由 CMake 脚本生成 BPF 所需宏。
 add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/block_request_layout.h
     COMMAND ${RK3568_LAYOUT_COMPILER} -O2 -S -mgeneral-regs-only -D__KERNEL__
         -include ${RK3568_KERNEL_SOURCE}/include/linux/kconfig.h ${KERNEL_LAYOUT_INCLUDES}
@@ -177,6 +180,7 @@ add_custom_command(
 
 add_custom_target(block_io_bpf ALL DEPENDS ${BLOCK_IO_BPF_OBJECT})
 
+# 把 Agent、系统采集器和 BPF 用户态加载器链接到同一个 ARM64 程序。
 add_executable(observer
     agent/main.cpp
     agent/collector_manager.cpp

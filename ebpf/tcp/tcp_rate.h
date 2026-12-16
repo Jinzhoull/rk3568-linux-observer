@@ -8,11 +8,14 @@
 #include <string>
 
 struct TcpRateDelta {
+    // 本窗口内的三个增量。速率不可用时留空并填写 reason。
     tcp_counter_value count{};
     std::optional<double> retransmit_rate, reset_event_rate;
+    // 前后两次采样实际相隔的秒数，作为速率分母。
     double elapsed_seconds{0};
     std::string reason;
 };
+// 累计计数相减得到事件数，再除以实际经过的秒数。首次、回退或非法间隔只返回失效原因。
 inline TcpRateDelta tcp_rate_delta(const tcp_counter_value& current,
                                   const tcp_counter_value& previous,
                                   std::uint64_t start_ns,

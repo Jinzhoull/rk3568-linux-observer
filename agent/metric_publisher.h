@@ -11,6 +11,7 @@
 class MetricPublisher
 {
 public:
+    // 支持通过发布器接口析构具体实现，由派生类释放各自持有的资源。
     virtual ~MetricPublisher() = default;
 
     // 发布一批指标；返回 false 只表示本次发送失败，不要求主流程退出。

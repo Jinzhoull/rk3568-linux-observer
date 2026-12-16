@@ -13,6 +13,7 @@ except ImportError:
 
 
 class DiagnosisWidget(QGroupBox):
+    # 创建状态标签、逐条规则概览与可复制的证据页。
     def __init__(self, parent=None):
         super().__init__("DIAGNOSIS  /  规则诊断", parent)
         self.status_label = QLabel("UNKNOWN")
@@ -29,6 +30,7 @@ class DiagnosisWidget(QGroupBox):
         self.rule_layout = QVBoxLayout(overview)
         self.rule_layout.setContentsMargins(0, 10, 3, 0)
         self.rule_layout.setSpacing(8)
+        # 三条规则各有一卡，复用卡片及其标题、徽标和理由标签。
         self.rule_rows = []
         # 固定三行重复利用，避免每秒销毁/重建控件导致阅读跳动。
         for _ in range(3):
@@ -68,6 +70,7 @@ class DiagnosisWidget(QGroupBox):
         layout.addWidget(self.note_label)
         layout.addWidget(self.tabs, 1)
 
+    # 渲染引擎给出的状态、证据和建议。各项判断结果由 result 提供。
     def update_result(self, result):
         self.status_label.setText(result.status)
         color = COLORS.get(result.status, COLORS["UNKNOWN"])

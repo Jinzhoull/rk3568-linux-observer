@@ -9,6 +9,7 @@
 struct MemoryMetrics
 {
     unsigned long long total_kb{0};
+    // MemAvailable 估算无需交换便可分配的容量。MemFree 只统计当前空闲页。
     unsigned long long available_kb{0};
     unsigned long long free_kb{0};
 };

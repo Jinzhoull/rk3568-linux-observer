@@ -11,6 +11,7 @@ except ImportError:
 
 
 class EbpfWidget(QWidget):
+    # 创建调度、延迟、网络与存储四张指标卡片。
     def __init__(self, parent=None):
         super().__init__(parent)
         layout = QGridLayout(self)
@@ -31,6 +32,7 @@ class EbpfWidget(QWidget):
         scheduler_layout.addLayout(total)
         cores = QHBoxLayout()
         cores.setSpacing(6)
+        # CPU 编号到对应标签的映射，全核累计使用单独的 scheduler_total。
         self.cpu_labels = {}
         for cpu in range(4):
             tile = QFrame()
@@ -97,6 +99,7 @@ class EbpfWidget(QWidget):
         layout.setColumnStretch(1, 1)
 
     @staticmethod
+    # 构造带统一标题和分隔线的卡片表单，供多个指标面板复用。
     def _form(panel):
         outer = QVBoxLayout(panel)
         outer.setSpacing(10)
@@ -136,6 +139,7 @@ class EbpfWidget(QWidget):
             for label, name in ((self.latency_p50, "p50_us"), (self.latency_p95, "p95_us")):
                 label.setText("{:.3f} us (近似)".format(data[name]) if data["sample_count"] else "无延迟样本")
 
+    # 将指定类型的所有显示字段标为无有效数据。
     def clear_type(self, metric_type):
         groups = {
             "scheduler_stats": list(self.cpu_labels.values()) + [self.scheduler_total],
@@ -146,6 +150,7 @@ class EbpfWidget(QWidget):
         for label in groups.get(metric_type, []):
             label.setText("无有效数据")
 
+    # 恢复四类 eBPF 指标的空状态。
     def reset(self):
         for metric_type in ("scheduler_stats", "tcp_retransmit_stats", "block_io_stats", "scheduler_latency"):
             self.clear_type(metric_type)

@@ -1,5 +1,5 @@
 /*
- * 每个磁盘记录累计读写次数与字节数；同时保留上一份设备列表。
+ * 每个磁盘记录累计读写次数与字节数。
  */
 #pragma once
 
@@ -26,16 +26,10 @@ public:
 
     // 当前周期的设备列表。
     const std::vector<DiskMetrics>& metrics() const;
-    // 保留上一次列表，为后续差分速率计算提供输入。
-    const std::vector<DiskMetrics>& previous_metrics() const;
-    // 是否已经产生过可用于差分的前一份列表。
-    bool has_previous_sample() const;
     // /proc/diskstats 是否完整读取成功。
     bool is_valid() const;
 
 private:
     std::vector<DiskMetrics> metrics_;
-    std::vector<DiskMetrics> previous_metrics_;
-    bool has_previous_sample_{false};
     bool valid_{false};
 };

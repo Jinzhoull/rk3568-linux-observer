@@ -32,6 +32,7 @@ bool set_nonblocking(int fd)
     return flags != -1 && fcntl(fd, F_SETFL, flags | O_NONBLOCK) != -1;
 }
 
+// 等待 fd 出现指定事件。超时、异常或挂断时返回 false。
 bool wait_for_socket_event(int fd, short events, int timeout_ms)
 {
     // 以绝对 deadline 处理 EINTR，保证总等待时间不超过上限。
@@ -64,6 +65,7 @@ bool wait_for_socket_event(int fd, short events, int timeout_ms)
     }
 }
 
+// 给当前协议中的字符串字段添加所需转义，返回可嵌入双引号内的内容。
 std::string json_escape(const std::string& value)
 {
     // 当前指标字符串只需转义 JSON 的引号和反斜杠。
@@ -77,6 +79,7 @@ std::string json_escape(const std::string& value)
     return escaped.str();
 }
 
+// 把 Metric 的墙钟采样时刻转换为 Unix 毫秒，作为 JSON 的 timestamp。
 std::int64_t timestamp_to_milliseconds(const Metric& metric)
 {
     return std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -111,10 +114,12 @@ const char* metric_type_name(MetricType type)
 }
 
 
+// 追加 Scheduler/Block 共用的延迟字段。数组索引对应桶，缺样本时可选的统计值编码为 null。
 void append_latency(std::ostringstream& json,const LatencyDistribution& latency)
 {
     json << ",\"sample_count\":" << latency.sample_count
          << ",\"unit\":\"us\",\"percentile_method\":\"bucket_upper_bound_clamped_to_max\"";
+    // 局部编码器写入一个可空数字字段，区分有效的 0 和不存在的统计值。
     auto optional=[&](const char* name,const std::optional<double>& value) {
         json << ",\"" << name << "\":";
         if(value) json << *value; else json << "null";
@@ -128,6 +133,7 @@ void append_latency(std::ostringstream& json,const LatencyDistribution& latency)
     json << ']';
 }
 
+// 把一条 Metric 编成不含行末换行的 JSON。type 决定 value 的类型分支，调用者再追加记录分隔符。
 std::string metric_to_json(const Metric& metric)
 {
     // 保持一条 Metric 对应一行 JSON，便于 receiver 按换行拆包。
@@ -278,17 +284,20 @@ std::string metric_to_json(const Metric& metric)
 }
 } // namespace
 
+// 保存目标地址和端口。延迟到首次发布非空批次时才尝试建立连接。
 TcpMetricPublisher::TcpMetricPublisher(std::string server_host, std::uint16_t server_port)
     : server_host_(std::move(server_host))
     , server_port_(server_port)
 {
 }
 
+// 对象销毁时关闭它所拥有的连接。
 TcpMetricPublisher::~TcpMetricPublisher()
 {
     close_connection();
 }
 
+// 将一个批次拼成逐行 JSON 并写入 TCP。连接或发送失败会关闭当前 fd，由下一批重新尝试。
 bool TcpMetricPublisher::publish(const std::vector<Metric>& metrics)
 {
     // 先在用户态组包，再进行一次连接和尽可能完整的发送。
@@ -309,6 +318,7 @@ bool TcpMetricPublisher::publish(const std::vector<Metric>& metrics)
     return true;
 }
 
+// 复用已有连接，或依次尝试 getaddrinfo 返回的地址候选项。
 bool TcpMetricPublisher::connect_if_needed()
 {
     // 断线后下一批数据会重新解析地址并尝试连接，实现自动恢复。
@@ -364,6 +374,7 @@ bool TcpMetricPublisher::connect_if_needed()
     return socket_fd_ != -1;
 }
 
+// 处理短写与暂不可写，累积到整个缓冲区都已写入 socket。
 bool TcpMetricPublisher::send_all(const std::string& data)
 {
     std::size_t sent = 0;
@@ -401,16 +412,19 @@ bool TcpMetricPublisher::send_all(const std::string& data)
     return true;
 }
 
+// 读取累计失败的连接尝试数。一次尝试中所有候选地址都失败，只在这一批记一次。
 std::size_t TcpMetricPublisher::tcp_connect_failed_count() const
 {
     return tcp_connect_failed_count_;
 }
 
+// 读取累计失败的发送批次数，由 send_all 的失败出口递增。
 std::size_t TcpMetricPublisher::tcp_send_failed_count() const
 {
     return tcp_send_failed_count_;
 }
 
+// 释放 socket 并把句柄重置为 -1，下一批消息据此重新建立连接。
 void TcpMetricPublisher::close_connection()
 {
     // 发送或连接失败时丢弃旧 fd，避免复用已断开的连接。

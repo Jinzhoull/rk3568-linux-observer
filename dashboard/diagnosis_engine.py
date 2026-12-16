@@ -12,7 +12,6 @@ try:
     from .diagnosis_rules import (
         DiagnosisIssue, RuleDiagnosis, STALE_AFTER_SECONDS, SWITCH_BASELINE_SAMPLES,
         SWITCH_BASELINE_WINDOW, CPU_WARNING_PERCENT,
-        BLOCK_LATENCY_WARNING_US, TCP_RETRANSMIT_WARNING_COUNT,
         WAKEUP_P95_WARNING_US, WAKEUP_MIN_SAMPLES, CPU_SUSTAIN_WINDOWS, CPU_MAX_WINDOW_SKEW_NS,
         IO_P95_WARNING_US, IO_MIN_SAMPLES, IO_WAIT_WARNING_PERCENT,
         TCP_RATE_WARNING, TCP_RESET_RATE_WARNING, CORRELATION_HIGH_WINDOWS,
@@ -24,7 +23,6 @@ except ImportError:
     from diagnosis_rules import (
         DiagnosisIssue, RuleDiagnosis, STALE_AFTER_SECONDS, SWITCH_BASELINE_SAMPLES,
         SWITCH_BASELINE_WINDOW, CPU_WARNING_PERCENT,
-        BLOCK_LATENCY_WARNING_US, TCP_RETRANSMIT_WARNING_COUNT,
         WAKEUP_P95_WARNING_US, WAKEUP_MIN_SAMPLES, CPU_SUSTAIN_WINDOWS, CPU_MAX_WINDOW_SKEW_NS,
         IO_P95_WARNING_US, IO_MIN_SAMPLES, IO_WAIT_WARNING_PERCENT,
         TCP_RATE_WARNING, TCP_RESET_RATE_WARNING, CORRELATION_HIGH_WINDOWS,
@@ -46,6 +44,7 @@ class DiagnosisResult:
 class DiagnosisEngine:
     """使用本机单调时钟判断新鲜度，避免依赖 RK3568 与 PC 的时钟同步。"""
 
+    # 保存并校验规则阈值。CPU 与 iowait 用百分比，P95 用微秒，TCP 用事件/秒。
     def __init__(self, cpu_threshold=CPU_WARNING_PERCENT, latency_p95_us=WAKEUP_P95_WARNING_US,
                  min_latency_samples=WAKEUP_MIN_SAMPLES, cpu_sustain_windows=CPU_SUSTAIN_WINDOWS,
                  max_window_skew_ns=CPU_MAX_WINDOW_SKEW_NS, *,
@@ -60,6 +59,7 @@ class DiagnosisEngine:
         self.min_latency_samples = min_latency_samples
         self.cpu_sustain_windows = cpu_sustain_windows
         self.max_window_skew_ns = max_window_skew_ns
+        # 检查阈值是否为有限数字，同时排除布尔值。
         def finite(value):
             return (isinstance(value, (int, float)) and not isinstance(value, bool) and
                     0 <= value <= 2 ** 64 - 1 and math.isfinite(value))
@@ -82,12 +82,14 @@ class DiagnosisEngine:
 
     def reset(self):
         """每次连接重新建立数据与基线，避免沿用上一连接的报警。"""
+        # 每个 (类型, CPU) 最多保存 8 个待对齐窗口及本机到达时间。
         self._history = {}
         self._io_gate = WindowGate(self.io_sustain_windows, self.recovery_windows, self.max_window_skew_ns)
         self._net_gate = WindowGate(self.network_sustain_windows, self.recovery_windows, self.max_window_skew_ns)
         self._cpu_warning = False
         self.latest = {}  # (类型, CPU) -> (Metric, 本地到达时间)。
         self._invalid = {}  # 保留失效原因，不能把“不可用”悄悄当作没有异常。
+        # 保存全核切换次数，供基线预热和证据展示。
         self._switch_history = deque(maxlen=SWITCH_BASELINE_WINDOW)
         self._switch_baseline = None
         self._baseline_samples = 0
@@ -155,6 +157,7 @@ class DiagnosisEngine:
         return True
 
     @staticmethod
+    # 校验本机单调时间，排除 NaN、负值与布尔值。
     def _valid_time(value):
         return (not isinstance(value, bool) and isinstance(value, (int, float)) and
                 0 <= value <= 2 ** 64 - 1 and math.isfinite(value))
@@ -208,6 +211,7 @@ class DiagnosisEngine:
         now = time.monotonic() if now is None else now
         return self._snapshot(metric_type, cpu, now)[0]
 
+    # 评估 CPU、存储、TCP 三条规则，合成总体状态和逐条证据。
     def evaluate(self, now=None):
         now = time.monotonic() if now is None else now
         scheduler, scheduler_quality = self._snapshot("scheduler_stats", -1, now)
@@ -232,6 +236,7 @@ class DiagnosisEngine:
             note += " 无法评估：" + "；".join(unknown)
         return DiagnosisResult(status, issues, note, rules)
 
+    # 对齐 CPU 利用率与唤醒延迟。两项连续超阈值才告警，切换次数用于预热和展示。
     def _cpu_latency_rule(self, cpu, scheduler, latency, cpu_quality, scheduler_quality, latency_quality):
         """只为CPU规则增加最小同窗/连续周期判断，不改动网络与存储规则。"""
         quality = {"CPU": cpu_quality, "Scheduler总计": scheduler_quality,
@@ -254,6 +259,7 @@ class DiagnosisEngine:
             reasons.append("唤醒到运行延迟样本不足")
             self._cpu_high_windows = 0
             self._cpu_last_window = None
+        # 用调度延迟的窗口边界识别这组证据，重复窗口只计一次。
         pair = None
         if cpu and latency:
             cstart, cend = cpu.data.get("window_start_ns"), cpu.data.get("window_end_ns")
@@ -307,6 +313,7 @@ class DiagnosisEngine:
                                "检查可运行任务数量、CPU亲和性与高频线程；结合应用表现确认。") if status == "WARNING" else None
         return result, issue
 
+    # 从近期历史中找与 anchor 对齐的样本。没有匹配时返回最新值，供规则判断失配。
     def _aligned_snapshot(self, metric_type, anchor, now):
         current, quality = self._snapshot(metric_type, -1, now)
         if current is None or window_of(current) is None or window_of(anchor) is None:
@@ -320,6 +327,7 @@ class DiagnosisEngine:
             return value, quality
         return current, quality
 
+    # 交由 WindowGate 处理连续窗口，再组装规则状态、证据与恢复信息。
     def _correlation_result(self, name, observed, thresholds, quality, windows, reasons, gate, anchor, signal, suggestion):
         valid = all(state["valid"] for state in quality.values())
         fresh = all(state["fresh"] for state in quality.values())
@@ -342,6 +350,7 @@ class DiagnosisEngine:
         issue = DiagnosisIssue(name, result.reason + "（相关证据，不是确定根因）", suggestion) if status == "WARNING" else None
         return result, issue
 
+    # 检查完成请求的样本量与质量，再比较同窗 P95 和 CPU iowait。
     def _io_rule(self, block, cpu, block_quality, cpu_quality):
         quality = {"Block IO": block_quality, "CPU": cpu_quality}
         observed = {name: block.data.get(name) if block else None
@@ -378,6 +387,7 @@ class DiagnosisEngine:
                                         self._io_gate, block, signal,
                                         "检查同窗存储负载与阻塞任务；当前耗时含重排队，不能精确拆分设备服务/排队。")
 
+    # 比较全核重传与 RST 速率，先检查实际窗口长度及两类数据的可用性。
     def _network_rule(self, tcp, tcp_quality):
         quality = {"TCP总计": tcp_quality}
         names = ("retransmit_count", "retransmit_total", "retransmit_rate", "reset_event_rate",

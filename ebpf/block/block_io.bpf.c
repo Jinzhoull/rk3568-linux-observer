@@ -20,6 +20,7 @@ struct bpf_map_def SEC("maps") block_starts = {
     .value_size = sizeof(__u64),
     .max_entries = 8192,
 };
+// 每个槽按 CPU 保存一份直方图，使用代次最低位选择活动槽。
 struct bpf_map_def SEC("maps") block_hist = {
     .type = BPF_MAP_TYPE_PERCPU_ARRAY,
     .key_size = sizeof(__u32),
@@ -32,6 +33,7 @@ struct bpf_map_def SEC("maps") block_epoch = {
     .value_size = sizeof(__u64),
     .max_entries = 1,
 };
+// 以 CPU 编号为键，内核和用户态都用 BPF_NOEXIST 争用预留。
 struct bpf_map_def SEC("maps") block_busy = {
     .type = BPF_MAP_TYPE_HASH,
     .key_size = sizeof(__u32),
@@ -44,6 +46,7 @@ struct bpf_map_def SEC("maps") block_diag = {
     .value_size = sizeof(struct block_diagnostics),
     .max_entries = 1,
 };
+// 返回当前 CPU 的累计诊断区，查询失败则返回空指针。
 static __always_inline struct block_diagnostics *diag(void)
 {
     __u32 key = 0;
@@ -51,6 +54,7 @@ static __always_inline struct block_diagnostics *diag(void)
 }
 #define INC(d, field) do { if(d) __sync_fetch_and_add(&(d)->field,1); } while(0)
 
+// 按 request 指针记录最早的有效发出时间（单调时钟纳秒）。
 SEC("raw_tracepoint/block_rq_issue")
 int handle_block_rq_issue(struct bpf_raw_tracepoint_args *ctx)
 {
@@ -82,6 +86,7 @@ int handle_block_rq_issue(struct bpf_raw_tracepoint_args *ctx)
     }
     return 0;
 }
+// 区分部分、flush 中间和最终完成，只有最终完成才提交延迟。
 SEC("raw_tracepoint/block_rq_complete")
 int handle_block_rq_complete(struct bpf_raw_tracepoint_args *ctx)
 {
@@ -177,12 +182,14 @@ int handle_block_rq_complete(struct bpf_raw_tracepoint_args *ctx)
     bpf_map_delete_elem(&block_busy, &cpu);
     return 0;
 }
+// 记录已关联请求的重排队，保留原发出时间。
 SEC("raw_tracepoint/block_rq_requeue")
 int handle_block_rq_requeue(struct bpf_raw_tracepoint_args *ctx) {
     struct block_diagnostics *d=diag(); __u64 rq=ctx->args[1];
     if(bpf_map_lookup_elem(&block_starts,&rq)) INC(d,requeue);
     return 0;
 }
+// 清理被合并请求的起点，避免后续指针复用时误关联。
 SEC("raw_tracepoint/block_rq_merge")
 int handle_block_rq_merge(struct bpf_raw_tracepoint_args *ctx) {
     struct block_diagnostics *d=diag(); __u64 rq=ctx->args[1];

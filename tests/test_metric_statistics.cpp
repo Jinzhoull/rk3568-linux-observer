@@ -6,6 +6,7 @@
 #include "collector/cpu_collector.h"
 #include <cassert>
 #include <iostream>
+// 覆盖 CPU 计数回退、TCP 实际间隔以及直方图一致性。
 int main() {
     tcp_counter_value previous{10,2,1}, current{16,3,2};
     for(auto ns:{500000000ULL,1000000000ULL,3000000000ULL}) {

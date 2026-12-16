@@ -14,8 +14,11 @@
 #include <time.h>
 #include <unistd.h>
 static volatile sig_atomic_t stopped;
+// 收到退出信号时通知负载循环结束。
 static void stop(int signal) { (void)signal; stopped=1; }
+// 返回单调时钟秒值，用于限制负载时长。
 static double now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC,&t); return t.tv_sec+t.tv_nsec/1e9; }
+// 在独占的新测试文件上生成限时同步 I/O，结束时删除此文件。
 static int io_load(const char* path,double seconds) {
     // O_EXCL保证不覆盖用户文件。文件环形写入上限32MiB，结束只删除自己成功创建的文件。
     int fd=open(path,O_RDWR|O_CREAT|O_EXCL|O_DIRECT|O_DSYNC,0600);
@@ -23,6 +26,7 @@ static int io_load(const char* path,double seconds) {
     void* buffer=NULL;
     if(posix_memalign(&buffer,4096,65536)) { close(fd); unlink(path); return 1; }
     memset(buffer,0xa5,65536);
+    // bytes 累计写入量，offset 在固定大小的文件范围内循环。
     unsigned long long bytes=0; off_t offset=0;
     double end=now()+seconds;
     int result=0;
@@ -38,6 +42,7 @@ static int io_load(const char* path,double seconds) {
     printf("direct synchronous IO bytes=%llu; owned file removed\n",bytes);
     return result;
 }
+// 在 loopback 上生成限时短连接。reset 决定采用 RST 还是正常 FIN 关闭。
 static int socket_load(int reset,double seconds) {
     int listener=socket(AF_INET,SOCK_STREAM,0);
     struct sockaddr_in address={.sin_family=AF_INET,.sin_addr.s_addr=htonl(INADDR_LOOPBACK)};
@@ -65,6 +70,7 @@ static int socket_load(int reset,double seconds) {
     printf("loopback %s connections=%u\n",reset ? "abortive RST" : "normal FIN",count);
     return 0;
 }
+// 解析负载类型和运行时长，分派给磁盘或 loopback 测试。
 int main(int argc,char** argv) {
     signal(SIGINT,stop); signal(SIGTERM,stop); signal(SIGPIPE,SIG_IGN);
     if(argc<3) return 2;

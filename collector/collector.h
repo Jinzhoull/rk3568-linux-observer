@@ -4,7 +4,7 @@
 #pragma once
 
 // 所有系统指标采集器共享的最小接口。
-// CollectorManager 只依赖 collect()，因此具体数据来源可以独立演进。
+// 各采集器通过公共入口触发更新，再用各自的访问器提供快照。
 class Collector
 {
 public:

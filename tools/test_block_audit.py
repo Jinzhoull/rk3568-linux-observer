@@ -8,6 +8,7 @@ import subprocess
 import time
 
 
+# 挂载短时审查探针并运行专用文件负载，保存聚合日志及解析后的内核栈。
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--host',required=True); p.add_argument('--remote-dir',required=True)
@@ -46,6 +47,7 @@ def main():
             decoded.append(line)
             if line.startswith('stack:'):
                 for word in line.split()[1:]:
+                    # 查找不大于栈地址的最近符号，用地址差表示函数内偏移。
                     value=int(word,16); index=bisect.bisect_right(addresses,value)-1
                     if index>=0: decoded.append('  '+table[index][1]+'+0x'+format(value-table[index][0],'x'))
         (args.output/'resolved_stacks.txt').write_text('\n'.join(decoded)+'\n')

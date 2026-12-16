@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include "ebpf/scheduler/sched_switch.bpf.c"
 
+// 模拟时钟、当前任务和 epoch，由用例直接设置。
 static __u64 clock_ns = 1000, current_tid = 99, epoch_value = 1;
 static __u32 current_cpu;
 static struct { __u32 tid; __u64 start; } starts[32];
@@ -15,9 +16,13 @@ static struct wake_diagnostics diagnostics[4];
 static __u64 switches[4];
 static int reserved[4], force_full;
 
+// 返回用例指定的单调时钟纳秒。
 static __u64 bpf_ktime_get_ns(void) { return clock_ns; }
+// 提供当前线程 ID，供自唤醒判断。
 static __u64 bpf_get_current_pid_tgid(void) { return current_tid; }
+// 返回模拟 CPU 编号，用于验证跨核关联。
 static __u32 bpf_get_smp_processor_id(void) { return current_cpu; }
+// 按 Map 地址和键读取对应的内存替身。
 static void *bpf_map_lookup_elem(const void *map, const void *key)
 {
     __u32 k = *(const __u32 *)key;
@@ -32,6 +37,7 @@ static void *bpf_map_lookup_elem(const void *map, const void *key)
     assert(0);
     return NULL;
 }
+// 模拟 BPF_NOEXIST 插入、重复和满表。
 static long bpf_map_update_elem(const void *map, const void *key, const void *value, __u64 flags)
 {
     __u32 k = *(const __u32 *)key;
@@ -51,6 +57,7 @@ static long bpf_map_update_elem(const void *map, const void *key, const void *va
     }
     return -E2BIG;
 }
+// 模拟消费唤醒起点及释放 CPU 槽位。
 static long bpf_map_delete_elem(const void *map, const void *key)
 {
     __u32 k = *(const __u32 *)key;
@@ -67,6 +74,7 @@ static long bpf_map_delete_elem(const void *map, const void *key)
     return -ENOENT;
 }
 
+// 直接调用生产调度处理函数，检查跨核切入、异常路径和直方图。
 int main(void)
 {
     struct wake_context wake = {.pid = 13, .success = 1};

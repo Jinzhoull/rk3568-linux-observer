@@ -33,6 +33,7 @@ private:
     bool send_all(const std::string& data);
     void close_connection();
 
+    // server_host_ 可以是主机名或地址，server_port_ 为端口数值。socket_fd_ 的 -1 表示尚无可复用连接。
     std::string server_host_;
     std::uint16_t server_port_;
     int socket_fd_{-1};

@@ -32,6 +32,7 @@ void raise_memlock_limit()
     }
 }
 
+// 将 libbpf 的负错误码转换成包含操作名的异常。
 std::runtime_error libbpf_error(const std::string& operation, long error)
 {
     return std::runtime_error(operation + ": " +
@@ -39,16 +40,19 @@ std::runtime_error libbpf_error(const std::string& operation, long error)
 }
 } // namespace
 
+// 绑定结果队列，实际加载由 start 完成。
 TcpRetransmitBpf::TcpRetransmitBpf(BoundedQueue<Metric>& metric_queue)
     : metric_queue_(metric_queue)
 {
 }
 
+// 析构时解除挂载并关闭 object。
 TcpRetransmitBpf::~TcpRetransmitBpf()
 {
     cleanup();
 }
 
+// 挂载必需的重传事件，并尝试挂载可选的发送和接收 RST。
 void TcpRetransmitBpf::start(const std::string& object_path)
 {
     // 传统加载流程：打开、验证并加载 object，再挂载 tracepoint。
@@ -119,6 +123,7 @@ void TcpRetransmitBpf::start(const std::string& object_path)
     }
 }
 
+// 读取计数并上报各 CPU 与全核的窗口增量和速率。
 bool TcpRetransmitBpf::collect()
 {
     std::vector<tcp_counter_value> current;
@@ -128,8 +133,11 @@ bool TcpRetransmitBpf::collect()
         enqueue_stats(unavailable,false,previous_ns_,now);
         return false;
     }
+    // 分别汇总本次与上次各 CPU 的累计值。
     tcp_counter_value total{},previous_total{};
+    // 全核速率失效标记，涵盖加法溢出或任一 CPU 计数回退。
     bool overflow=false;
+    // 在可表示的范围内累加全核计数。
     auto add=[&](auto& target,auto value) {
         if(value>std::numeric_limits<std::uint64_t>::max()-target) overflow=true;
         else target+=value;
@@ -166,16 +174,19 @@ bool TcpRetransmitBpf::collect()
     return true;
 }
 
+// 返回队列满造成的指标丢弃数。
 std::size_t TcpRetransmitBpf::dropped_metric_count() const
 {
     return dropped_metric_count_;
 }
 
+// 返回读取 TCP 计数 Map 失败的次数。
 std::size_t TcpRetransmitBpf::map_read_error_count() const
 {
     return map_read_error_count_;
 }
 
+// 按可能 CPU 顺序将键 0 的累计计数填入 counts。
 bool TcpRetransmitBpf::read_counts(std::vector<tcp_counter_value>& counts)
 {
     // PERCPU ARRAY 的结果由用户态按 CPU 汇总和做差分。
@@ -188,12 +199,16 @@ bool TcpRetransmitBpf::read_counts(std::vector<tcp_counter_value>& counts)
     return true;
 }
 
+// 将一条 TCP 窗口数据入队，队列满时记录丢弃。
 void TcpRetransmitBpf::enqueue_stats(TcpRetransmitStats stats,bool available,std::uint64_t start,std::uint64_t end)
 {
     Metric metric{MetricType::TcpRetransmitStats,stats,available,std::chrono::system_clock::now(),start,end};
-    if(metric_queue_.push(std::move(metric))==PushResult::DroppedFull) ++dropped_metric_count_;
+    if (!metric_queue_.push(std::move(metric))) {
+        ++dropped_metric_count_;
+    }
 }
 
+// 卸掉所有 TCP 挂载，再关闭 object 并清除读取句柄。
 void TcpRetransmitBpf::cleanup()
 {
     // 先卸载可选reset事件，不影响基础重传模块的异常隔离。

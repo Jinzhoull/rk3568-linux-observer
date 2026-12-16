@@ -1,14 +1,10 @@
 /*
- * 声明事件循环持有的三个 fd、外部回调表，以及启动、注册和退出接口。
+ * 单线程事件循环：每秒触发采样，收到退出通知后返回。
  */
 #pragma once
 
-#include <cstdint>
 #include <functional>
-#include <unordered_map>
 
-// 基于 epoll 的单线程事件循环：timerfd 驱动采集，eventfd 驱动退出，
-// 还可通过 add_readable_fd 注册其他可读事件源。
 class EventLoop
 {
 public:
@@ -20,19 +16,16 @@ public:
     EventLoop(const EventLoop&) = delete;
     EventLoop& operator=(const EventLoop&) = delete;
 
-    // 将外部可读 fd 加入 epoll，并绑定回调。
-    void add_readable_fd(int fd, std::function<void()> callback);
-    // 阻塞等待事件；timerfd 到期时调用 timer_callback。
+    // 等待 timerfd 或退出 eventfd，定时器到期时调用 timer_callback。
     void run(const std::function<void()>& timer_callback);
-    // 向 eventfd 写入退出通知。
-    void request_stop() const;
-    // 返回 signal handler 可使用的退出 eventfd。
+    // 借出退出 eventfd，供信号处理函数写入。
     int stop_event_fd() const;
 
 private:
+    void close_fds() const noexcept;
+
+    // 三个 fd 分别用于汇集就绪事件、每秒通知采样、接收退出通知。-1 表示尚未取得句柄。
     int epoll_fd_{-1};
     int timer_fd_{-1};
     int stop_fd_{-1};
-    std::uint64_t next_external_token_{3};
-    std::unordered_map<std::uint64_t, std::function<void()>> external_callbacks_;
 };

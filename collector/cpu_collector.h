@@ -11,21 +11,27 @@
 // 两次采样计算出的使用率。
 struct CpuMetrics
 {
+    // user/nice 为两类用户态时间，system 为内核态时间。idle 与 iowait 分别是空闲、I/O 等待计数。
     unsigned long long user{0};
     unsigned long long nice{0};
     unsigned long long system{0};
     unsigned long long idle{0};
     unsigned long long iowait{0};
+    // irq 与 softirq 是硬中断和软中断服务时间，单位同为 /proc/stat 的时钟 tick。
     unsigned long long irq{0};
     unsigned long long softirq{0};
+    // 两项百分比在区间有效时处于 0–100。usage 排除 idle 与 iowait，iowait 单独提供给存储诊断。
     double usage_percent{0.0};
     double iowait_percent{0.0};
     bool interval_valid{false};
 };
 
 // 采样差分共用入口，便于原生测试覆盖计数回退和零间隔；首次样本不调用。
+// current 与 previous 都是累计读数。计数回退、求和溢出或总增量为零时返回 false。
+// 成功时把两个百分比和有效标记写回 current，累计字段保持原值。
 inline bool cpu_interval(CpuMetrics& current,const CpuMetrics& previous)
 {
+    // a/b 索引一一对应，索引 3 是 idle，索引 4 是 iowait。
     const unsigned long long a[]={current.user,current.nice,current.system,current.idle,
                                  current.iowait,current.irq,current.softirq};
     const unsigned long long b[]={previous.user,previous.nice,previous.system,previous.idle,

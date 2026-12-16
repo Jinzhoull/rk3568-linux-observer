@@ -11,7 +11,7 @@
 #include "agent/metric.h"
 #include "agent/bounded_queue.h"
 
-#include <cstddef>
+#include <cstdint>
 #include <sys/types.h>
 
 // 统一调度各个 /proc Collector，并将有效快照封装成 Metric 入队。
@@ -25,13 +25,9 @@ public:
     void prime_cpu_sample();
     // 执行一个采集周期。
     void collect();
-    // 队列满时被丢弃的 Metric 数量。
-    std::size_t dropped_metric_count() const;
 
 private:
-    // 按有界队列策略入队，并累计丢弃统计。
-    void enqueue(Metric metric);
-
+    // 队列由 main 持有，Manager 借用它上报各采集器封装后的快照。
     BoundedQueue<Metric>& metric_queue_;
     CpuCollector cpu_collector_;
     MemoryCollector memory_collector_;
@@ -39,6 +35,6 @@ private:
     NetworkCollector network_collector_;
     ProcessCollector process_collector_;
     bool collect_process_{false};
-    std::size_t dropped_metric_count_{0};
+    // 首次成功采样前，previous_cpu_ns_ 为 0。此后它保存用于下次 CPU 差分的基线时间（纳秒）。
     std::uint64_t previous_cpu_ns_{0};
 };

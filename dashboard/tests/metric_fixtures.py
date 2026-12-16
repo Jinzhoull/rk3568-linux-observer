@@ -3,6 +3,7 @@
 import json
 from dashboard.metric_parser import parse_metric, WAKE_BUCKET_UPPER_US, histogram_percentile
 
+# 构造单桶 Block 样本。value 用微秒，start/end 用纳秒，extra 用于覆盖待校验字段。
 def io_metric(value=100, count=100, start=1000000000, end=2000000000, quality=True, **extra):
     buckets = [0]*26
     if count:
@@ -20,6 +21,7 @@ def io_metric(value=100, count=100, start=1000000000, end=2000000000, quality=Tr
     data.update(extra)
     return parse_metric(json.dumps(data))
 
+# 从增量和源端窗口构造 TCP 测试消息，速率使用事件/秒。
 def tcp_metric(retransmit_count=0, reset_count=0, cpu=-1, start=1000000000, end=2000000000,
                rate_valid=True, reset_available=True, **extra):
     interval=(end-start)/1e9

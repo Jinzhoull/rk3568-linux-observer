@@ -9,11 +9,13 @@
 #include <string>
 #include <unistd.h>
 
+// 记录后续查询使用的 PID。构造时不读取 proc 文件。
 ProcessCollector::ProcessCollector(pid_t pid)
     : pid_(pid)
 {
 }
 
+// 解析目标进程 CPU 时间、常驻内存及线程数。进程退出或字段读取失败时，把本轮标记为不可用。
 void ProcessCollector::collect()
 {
     // comm 字段可能包含空格和右括号，因此先从行末定位最后一个 ')'，
@@ -45,6 +47,7 @@ void ProcessCollector::collect()
     unsigned long cminflt = 0;
     unsigned long majflt = 0;
     unsigned long cmajflt = 0;
+    // utime/stime 是该 PID 累计消耗的用户态与内核态 CPU 时间，子进程的时间只用于占列。
     unsigned long long user_time_ticks = 0;
     unsigned long long system_time_ticks = 0;
     long long children_user_time = 0;
@@ -90,11 +93,13 @@ void ProcessCollector::collect()
     valid_ = true;
 }
 
+// 返回最近一次成功解析的进程快照，结合 is_valid 判断它是否代表本轮采样。
 const ProcessMetrics& ProcessCollector::metrics() const
 {
     return metrics_;
 }
 
+// 本轮目标文件与单位转换所需的系统参数都通过检查时返回 true。
 bool ProcessCollector::is_valid() const
 {
     return valid_;

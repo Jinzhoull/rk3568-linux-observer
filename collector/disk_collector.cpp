@@ -8,16 +8,16 @@
 #include <string>
 #include <utility>
 
+// 读取各设备的累计计数，跳过字段不足的行，读到 EOF 后提交快照。
 void DiskCollector::collect()
 {
-    // diskstats 的读写计数是自启动以来的累计值；这里保留原始快照，
-    // previous_metrics_ 为后续计算周期增量预留。
     std::ifstream diskstats_file("/proc/diskstats");
     std::vector<DiskMetrics> sample;
     std::string line;
 
     while (std::getline(diskstats_file, line)) {
         std::istringstream line_stream(line);
+        // major/minor 标识设备。合并操作数与计时字段紧邻扇区数，读出这些列才能正确定位后面的统计。
         unsigned int major = 0;
         unsigned int minor = 0;
         DiskMetrics metrics;
@@ -37,7 +37,7 @@ void DiskCollector::collect()
             continue;
         }
 
-        // Linux block 层统计扇区通常为 512 字节，转换后便于统一上报。
+        // diskstats 的扇区计数按 512 字节换算，和设备报告的逻辑块大小无关。
         constexpr unsigned long long bytes_per_sector = 512;
         metrics.read_bytes = sectors_read * bytes_per_sector;
         metrics.write_bytes = sectors_written * bytes_per_sector;
@@ -49,27 +49,17 @@ void DiskCollector::collect()
         return;
     }
 
-    previous_metrics_ = metrics_;
-    has_previous_sample_ = !previous_metrics_.empty();
     metrics_ = std::move(sample);
     valid_ = true;
 }
 
+// 借用本轮解析出的累计快照，引用由采集器持有。
 const std::vector<DiskMetrics>& DiskCollector::metrics() const
 {
     return metrics_;
 }
 
-const std::vector<DiskMetrics>& DiskCollector::previous_metrics() const
-{
-    return previous_metrics_;
-}
-
-bool DiskCollector::has_previous_sample() const
-{
-    return has_previous_sample_;
-}
-
+// 最近一次扫描正常到达 EOF 时返回 true。单行解析错误已在扫描时跳过。
 bool DiskCollector::is_valid() const
 {
     return valid_;

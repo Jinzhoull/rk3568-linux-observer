@@ -15,16 +15,18 @@ except ImportError:  # 支持 python3 dashboard/main.py 的脚本运行方式。
 class TcpMetricServer(QThread):
     """只接收一台 Observer；断线后返回 accept，不要求重新启动窗口。"""
 
-    metrics_received = pyqtSignal(object)  # 一个 recv 中解析成功的 Metric 列表。
+    metrics_received = pyqtSignal(object)  # 本次 recv 的有效指标与同源失效通知。
     connection_changed = pyqtSignal(bool, str)
     error_occurred = pyqtSignal(str)
     MAX_LINE_BYTES = 1024 * 1024  # 防止永不发送换行的连接无限占用内存。
 
+    # 保存监听配置与退出标志，实际 socket 由 run 创建。
     def __init__(self, host="0.0.0.0", port=5000, parent=None):
         super().__init__(parent)
         self.host = host
         self.port = port
         self.bound_port = None  # port=0 时便于测试使用系统分配的空闲端口。
+        # 累计解析失败的行数，用于状态栏提示。
         self.invalid_line_count = 0
         self._stop = threading.Event()
 
@@ -76,6 +78,7 @@ class TcpMetricServer(QThread):
                 return  # EOF；未结束的半行属于当前连接，不带到下一连接。
             # 把本次字节追加到当前连接的残留缓冲区；未遇到换行的后缀留到下次 recv。
             pending.extend(chunk)
+            # 本次 recv 中解析出的有效数据及可定位来源的失效通知。
             batch = []
             last_error = None
             while True:

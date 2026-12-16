@@ -27,6 +27,7 @@ struct bpf_map_def SEC("maps") tcp_retransmit_counts = {
     .max_entries = 1,
 };
 
+// 计入当前 CPU 的重传事件数，事件参数不参与统计。
 SEC("tracepoint/tcp/tcp_retransmit_skb")
 int handle_tcp_retransmit(struct tcp_retransmit_skb_context *context)
 {
@@ -43,6 +44,7 @@ int handle_tcp_retransmit(struct tcp_retransmit_skb_context *context)
 }
 
 // 不把正常FIN/状态变化混入RST；这里只统计实际reset tracepoint通知。
+// 累加本机发出的 RST。
 SEC("tracepoint/tcp/tcp_send_reset")
 int handle_tcp_send_reset(void *context)
 {
@@ -52,6 +54,7 @@ int handle_tcp_send_reset(void *context)
     if(count) __sync_fetch_and_add(&count->reset_sent,1);
     return 0;
 }
+// 累加本机收到的 RST。
 SEC("tracepoint/tcp/tcp_receive_reset")
 int handle_tcp_receive_reset(void *context)
 {

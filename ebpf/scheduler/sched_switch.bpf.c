@@ -32,6 +32,7 @@ _Static_assert(__builtin_offsetof(struct wake_context, success) == 32, "wakeup s
 _Static_assert(__builtin_offsetof(struct switch_context, next_pid) == 56, "switch TID ABI");
 _Static_assert(__builtin_offsetof(struct exit_context, pid) == 24, "exit TID ABI");
 
+// TID → 唤醒时刻（纳秒）。全局 hash 允许在另一颗 CPU 上找到起点。
 struct bpf_map_def SEC("maps") wake_starts = {
     .type = BPF_MAP_TYPE_HASH, .key_size = sizeof(__u32),
     .value_size = sizeof(__u64), .max_entries = WAKE_MAP_CAPACITY,
@@ -56,6 +57,7 @@ struct bpf_map_def SEC("maps") wake_diagnostics = {
     .value_size = sizeof(struct wake_diagnostics), .max_entries = 1,
 };
 
+// 只记录成功唤醒的目标任务，同一个 TID 保留最早的有效起点。
 static __always_inline int record_wakeup(struct wake_context *ctx)
 {
     __u32 key = 0, tid = ctx->pid;
@@ -85,10 +87,13 @@ static __always_inline int record_wakeup(struct wake_context *ctx)
     return 0;
 }
 
+// 处理已有任务的唤醒。
 SEC("tracepoint/sched/sched_wakeup")
 int handle_sched_wakeup(struct wake_context *ctx) { return record_wakeup(ctx); }
+// 处理新任务首次唤醒。
 SEC("tracepoint/sched/sched_wakeup_new")
 int handle_sched_wakeup_new(struct wake_context *ctx) { return record_wakeup(ctx); }
+// 清掉退出任务尚未消费的起点，避免 TID 复用时误用。
 SEC("tracepoint/sched/sched_process_exit")
 int handle_sched_exit(struct exit_context *ctx)
 {
@@ -110,6 +115,7 @@ struct bpf_map_def SEC("maps") switch_counts = {
     .max_entries = 1,
 };
 
+// 累计当前 CPU 的切换次数，匹配 next_pid 的唤醒起点后记录延迟。
 SEC("tracepoint/sched/sched_switch")
 int handle_sched_switch(struct switch_context *context)
 {

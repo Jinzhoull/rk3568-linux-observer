@@ -25,6 +25,7 @@ static __inline __attribute__((always_inline)) unsigned int wake_bucket(__u64 ns
     return bucket;
 }
 
+// 单 CPU 单槽数据，count/buckets 为次数，sum_ns/max_ns 为纳秒。
 struct wake_histogram {
     __u64 count;
     __u64 sum_ns;
@@ -32,13 +33,16 @@ struct wake_histogram {
     __u64 buckets[WAKE_BUCKETS];
 };
 
+// 唤醒关联的累计计数。unmatched 包含普通抢占后重新运行的情况。
 struct wake_diagnostics {
     __u64 duplicate;
     __u64 update_failed;
     __u64 map_full;
     __u64 unmatched;
+    // 无效耗时与任务退出时清理起点的次数分别记录。
     __u64 invalid_latency;
     __u64 exit_cleanup;
+    // 分别记录预留竞争丢样、仍在运行的任务被唤醒。
     __u64 rotation_drop;
     __u64 running_wakeup;
 };

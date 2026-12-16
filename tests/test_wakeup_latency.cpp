@@ -5,6 +5,7 @@
 #include <cassert>
 #include <iostream>
 
+// 用已知延迟样本检查桶边界、分位数和错误校验。
 int main()
 {
     assert(wake_bucket(0) == 0);

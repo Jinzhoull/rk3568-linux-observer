@@ -1,6 +1,7 @@
 # 窗口辅助函数和连续状态机：只消费新且顺序正确的窗口，重复窗口返回缓存结果。
 """诊断引擎的轻量窗口状态工具，不创建第二个规则引擎或线程。"""
 
+# 返回源端纳秒区间，缺端点或时间倒序时返回 None。
 def window_of(metric):
     if metric is None:
         return None
@@ -13,6 +14,7 @@ def window_of(metric):
     return start, end
 
 
+# 分别比较两个窗口的起点和终点，两端偏差都应满足 tolerance_ns。
 def aligned(first, second, tolerance_ns):
     first_window = window_of(first)
     second_window = window_of(second)
@@ -26,24 +28,29 @@ def aligned(first, second, tolerance_ns):
 class WindowGate:
     """只消费独立、相邻窗口。UNKNOWN不推进恢复；恢复需要若干有效正常窗口。"""
 
+    # 保存连续异常/恢复的窗口数要求和窗口间的纳秒容差。
     def __init__(self, high_windows, recovery_windows, tolerance_ns):
         self.high_windows = high_windows
         self.recovery_windows = recovery_windows
         self.tolerance_ns = tolerance_ns
+        # last 保存最后消费的窗口，high/low 分别记录连续异常/正常窗数。
         self.last = None
         self.high = 0
         self.low = 0
         self.warning = False
+        # 重复窗口用 last_signal 核对证据，cached 保存上次结论。
         self.last_signal = None
         self.invalidated = False
         self.cached = ("UNKNOWN", "等待窗口", False)
 
+    # 清零连续计数并使当前窗口失效。
     def unavailable(self):
         self.high = 0
         self.low = 0
         self.invalidated = True
         # 不把既有WARNING标志当成已经恢复；只保留供下一次有效正常窗口解释。
 
+    # 输入新窗口和 high/normal/weak 信号，返回状态、说明及是否恢复。
     def consume(self, window, signal):
         # 同一源端窗口再次到来时，核对证据是否一致，不增加连续异常/恢复计数。
         if self.last == window:

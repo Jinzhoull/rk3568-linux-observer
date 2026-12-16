@@ -73,7 +73,9 @@ bool BlockIOBpf::collect() {
     }
     Metric metric{MetricType::BlockIOStats,stats,available,std::chrono::system_clock::now(),
                   histogram_.start_ns,histogram_.end_ns};
-    if(metric_queue_.push(std::move(metric))==PushResult::DroppedFull) ++dropped_;
+    if (!metric_queue_.push(std::move(metric))) {
+        ++dropped_;
+    }
     return available;
 }
 // 逆序销毁挂载 link，再关闭 BPF object 并重置保存的 fd。

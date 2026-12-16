@@ -14,9 +14,11 @@ except ImportError:
 
 
 class CpuWidget(QGroupBox):
+    # 创建 60 秒曲线和当前利用率标签。
     def __init__(self, parent=None):
         super().__init__("CPU  /  实时利用率", parent)
         # 限定条数和时间双重边界，即使发送频率异常也不会无限增长。
+        # 每项为 (本机收到的单调时间秒, 利用率百分比)。
         self.samples = deque(maxlen=600)
         self.usage_label = QLabel("当前利用率：等待数据")
         self.usage_label.setObjectName("primaryValue")
@@ -65,9 +67,11 @@ class CpuWidget(QGroupBox):
         self.curve.setData([stamp - now for stamp, _ in self.samples],
                            [value for _, value in self.samples])
 
+    # 将当前读数标为不可用，历史曲线仍按时间滑出。
     def set_unavailable(self):
         self.usage_label.setText("当前利用率：无有效数据")
 
+    # 连接切换时清空曲线与当前读数。
     def reset(self):
         self.samples.clear()
         self.curve.setData([], [])

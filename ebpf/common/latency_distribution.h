@@ -11,13 +11,17 @@
 #include <optional>
 #include <vector>
 struct LatencyDistribution {
+    // 窗口内有效样本数，等于各桶计数之和。
     std::uint64_t sample_count{0};
     std::array<std::uint64_t, WAKE_BUCKETS> histogram{};
+    // 单位微秒，空窗不填值。
     std::optional<double> avg_us, p50_us, p95_us, p99_us, max_us;
 };
+// 返回桶的上界（微秒），最后一桶覆盖到 30 秒。
 inline std::uint64_t wake_bucket_upper_us(unsigned int bucket) {
     return bucket == WAKE_BUCKETS - 1 ? WAKE_MAX_NS / 1000 : 1ULL << bucket;
 }
+// 按累计桶计数找 percent 对应的排名，返回桶上界与观测最大值中的较小者。
 inline std::optional<double> wake_percentile(const LatencyDistribution& stats, unsigned int percent) {
     if (!stats.sample_count || !percent || percent > 100 || !stats.max_us) return std::nullopt;
     // 计算向上取整的样本排名；分开商和余数，避免直接 count*percent 溢出。
@@ -30,6 +34,7 @@ inline std::optional<double> wake_percentile(const LatencyDistribution& stats, u
     }
     return std::nullopt;
 }
+// 检查各 CPU 的计数与耗时并汇总。有效空窗也返回 true。
 inline bool summarize_histogram(const std::vector<wake_histogram>& per_cpu, LatencyDistribution& out) {
     out = {};
     std::uint64_t sum_ns = 0, max_ns = 0;

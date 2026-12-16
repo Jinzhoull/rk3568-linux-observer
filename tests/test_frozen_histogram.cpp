@@ -7,14 +7,17 @@
 #include <cstring>
 #include <iostream>
 static std::uint64_t epoch;
+// 第一维是缓冲槽，第二维是模拟 CPU 编号。
 static wake_histogram slots[2][2];
 static bool busy[2],lookup_failure,clear_failure;
+// 读取模拟直方图槽，可由 lookup_failure 注入错误。
 extern "C" int bpf_map_lookup_elem(int fd,const void* key,void* value) {
     assert(fd==2);
     if(lookup_failure) { errno=EIO; return -1; }
     std::memcpy(value,slots[*static_cast<const std::uint32_t*>(key)],sizeof(slots[0]));
     return 0;
 }
+// 模拟写代次、预留 CPU 和清空槽，fd=1/3/2 分别对应三者。
 extern "C" int bpf_map_update_elem(int fd,const void* key,const void* value,__u64 flags) {
     auto index=*static_cast<const std::uint32_t*>(key);
     if(fd==1) { epoch=*static_cast<const std::uint64_t*>(value); return 0; }
@@ -27,13 +30,16 @@ extern "C" int bpf_map_update_elem(int fd,const void* key,const void* value,__u6
     if(clear_failure) { errno=EIO; return -1; }
     std::memcpy(slots[index],value,sizeof(slots[0])); return 0;
 }
+// 释放指定 CPU 的模拟预留。
 extern "C" int bpf_map_delete_elem(int fd,const void* key) {
     assert(fd==3); busy[*static_cast<const std::uint32_t*>(key)]=false; return 0;
 }
+// 把一笔纳秒样本写入指定 CPU 的桶。
 static void sample(unsigned int slot,unsigned int cpu,std::uint64_t ns) {
     auto& value=slots[slot][cpu]; value.count++; value.sum_ns+=ns;
     value.max_ns=std::max<__u64>(ns,value.max_ns); value.buckets[wake_bucket(ns)]++;
 }
+// 验证预留冲突及读/清零失败重试，确认新旧两个窗口的数据不会混算。
 int main() {
     FrozenHistogram reader; LatencyDistribution result;
     assert(reader.init(1,2,3,2) && epoch==1);

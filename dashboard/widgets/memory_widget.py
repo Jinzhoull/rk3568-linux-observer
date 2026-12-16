@@ -9,6 +9,7 @@ except ImportError:
 
 
 class MemoryWidget(QGroupBox):
+    # 创建内存卡片的数值标签和占用率进度条。
     def __init__(self, parent=None):
         super().__init__("MEMORY  /  内存概览", parent)
         self.total_label = QLabel("—")
@@ -35,12 +36,14 @@ class MemoryWidget(QGroupBox):
         form.addRow("可用内存", self.available_label)
         layout.addLayout(form)
 
+    # 根据 Total 与 Available 计算内存用量和使用率，并更新显示。
     def update_metric(self, metric):
         if not metric.available:
             self.reset()
             return
         total = metric.data["total_kb"]
         available = metric.data["available_kb"]
+        # used 仍为 KiB，显示时除以 1024 转为 MiB。
         used = total - available
         percent = used * 100.0 / total
         # 同时显示 MiB 与原始 KiB，方便对应板端 meminfo 数值。
@@ -50,6 +53,7 @@ class MemoryWidget(QGroupBox):
         self.progress.setValue(round(percent))
         self.progress.setFormat("{:.2f}%".format(percent))
 
+    # 把数值恢复为不可用提示，进度条清空。
     def reset(self):
         for label in (self.total_label, self.available_label, self.usage_label):
             label.setText("无有效数据")

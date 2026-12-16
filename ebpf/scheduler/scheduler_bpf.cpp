@@ -24,13 +24,14 @@ extern "C" int bpf_map_delete_elem(int fd, const void* key);
 
 namespace
 {
+// 读取板端单调时钟纳秒值，供统计窗口使用。
 std::uint64_t monotonic_ns()
 {
     timespec now{};
     clock_gettime(CLOCK_MONOTONIC, &now);
     return static_cast<std::uint64_t>(now.tv_sec) * 1000000000ULL + now.tv_nsec;
 }
-// BPF map/program 加载通常需要提高 memlock 限制。
+// 提高锁定内存上限，供旧内核创建 BPF 程序和 Map。
 void raise_memlock_limit()
 {
     const rlimit limit{RLIM_INFINITY, RLIM_INFINITY};
@@ -40,6 +41,7 @@ void raise_memlock_limit()
     }
 }
 
+// 将 libbpf 的负错误码转换成包含操作名的异常。
 std::runtime_error libbpf_error(const std::string& operation, long error)
 {
     return std::runtime_error(operation + ": " +
@@ -47,16 +49,19 @@ std::runtime_error libbpf_error(const std::string& operation, long error)
 }
 } // namespace
 
+// 绑定结果队列，BPF object 由 start 打开。
 SchedulerBpf::SchedulerBpf(BoundedQueue<Metric>& metric_queue)
     : metric_queue_(metric_queue)
 {
 }
 
+// 析构时释放挂载和 Map。
 SchedulerBpf::~SchedulerBpf()
 {
     cleanup();
 }
 
+// 加载 object，挂载切换、唤醒和退出事件并设置活动槽。
 void SchedulerBpf::start(const std::string& object_path)
 {
     // 启动顺序是 open → load → attach → 查找 map → 建立快照基线。
@@ -141,6 +146,7 @@ void SchedulerBpf::start(const std::string& object_path)
     active_start_ns_ = monotonic_ns();
 }
 
+// 读取延迟窗口并上报各 CPU 和全核切换增量。两类采集都成功时返回 true。
 bool SchedulerBpf::collect()
 {
     const bool latency_ok = collect_latency();
@@ -160,6 +166,7 @@ bool SchedulerBpf::collect()
     for (std::size_t cpu = 0; cpu < current_counts.size(); ++cpu) {
         const std::uint64_t current = current_counts[cpu];
         const std::uint64_t previous = previous_counts_[cpu];
+        // 累计计数回退时，用当前读数作为新一段的增量。
         const std::uint64_t interval_count =
             current >= previous ? current - previous : current;
 
@@ -177,19 +184,22 @@ bool SchedulerBpf::collect()
     return latency_ok;
 }
 
+// 上报延迟分布及源端窗口。失败也上报 available=false，供接收端清掉旧值。
 void SchedulerBpf::enqueue_latency(const SchedulerLatencyStats& stats, bool available,
                                   std::uint64_t start_ns, std::uint64_t end_ns)
 {
     Metric metric{MetricType::SchedulerLatency, stats, available,
                   std::chrono::system_clock::now(), start_ns, end_ns};
-    if (metric_queue_.push(std::move(metric)) == PushResult::DroppedFull)
+    if (!metric_queue_.push(std::move(metric)))
         ++dropped_metric_count_;
 }
 
+// 冻结、读取并清空旧槽。读取或清零失败时，下轮继续处理 pending 槽。
 bool SchedulerBpf::collect_latency()
 {
     const std::uint32_t key = 0;
     const auto cpus = previous_counts_.size();
+    // 共用失败出口，通知接收端没有有效延迟数据。
     auto unavailable = [&]() {
         enqueue_latency({}, false, pending_start_ns_, pending_end_ns_);
         return false;
@@ -257,16 +267,19 @@ bool SchedulerBpf::collect_latency()
     return valid;
 }
 
+// 返回队列满造成的指标丢弃数。
 std::size_t SchedulerBpf::dropped_metric_count() const
 {
     return dropped_metric_count_;
 }
 
+// 返回 Map 操作与直方图校验错误数。
 std::size_t SchedulerBpf::map_read_error_count() const
 {
     return map_read_error_count_;
 }
 
+// 读取键 0 的所有 CPU 累计切换值，失败时返回 false。
 bool SchedulerBpf::read_counts(std::vector<std::uint64_t>& counts)
 {
     // libbpf 返回的 PERCPU ARRAY 数据按可能 CPU 顺序连续存放。
@@ -279,6 +292,7 @@ bool SchedulerBpf::read_counts(std::vector<std::uint64_t>& counts)
     return true;
 }
 
+// 入队一条切换计数，cpu=-1 表示全核。
 void SchedulerBpf::enqueue_stats(
     std::int32_t cpu,
     std::uint64_t context_switch_count,
@@ -286,11 +300,12 @@ void SchedulerBpf::enqueue_stats(
 {
     const SchedulerStats scheduler_stats{cpu, context_switch_count};
     Metric metric{MetricType::SchedulerStats, scheduler_stats, true, captured_at};
-    if (metric_queue_.push(std::move(metric)) == PushResult::DroppedFull) {
+    if (!metric_queue_.push(std::move(metric))) {
         ++dropped_metric_count_;
     }
 }
 
+// 卸载各事件，再关闭 object 并清空旧句柄。
 void SchedulerBpf::cleanup()
 {
     // 先销毁 tracepoint link，再关闭 object，确保程序先卸载。

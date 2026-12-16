@@ -11,6 +11,7 @@ from typing import Any, Dict, Optional
 class MetricParseError(ValueError):
     """某行无法使用；跳过坏数值，并在来源可识别时通知诊断端使旧值失效。"""
 
+    # 保存错误说明及可选的同源失效通知。
     def __init__(self, message, invalid_metric=None):
         super().__init__(message)
         # 仅供 PC 内部使用：能识别来源的坏样本必须使旧值失效，不能继续报正常。
@@ -99,6 +100,7 @@ def validate_metric(data):
         raise
 
 
+# 校验公共字段和各类型的业务字段，返回 Metric。
 def _validate_metric(data):
     if not isinstance(data, dict) or not isinstance(data.get("type"), str):
         raise MetricParseError("Metric 必须是带 type 的 JSON 对象")
@@ -115,6 +117,7 @@ def _validate_metric(data):
         # 采集失败的 JSON 只有公共字段，不能强制要求业务字段存在。
         return Metric(metric_type, timestamp, False, data)
 
+    # 只出现一个端点也会检查完整性。分布类消息必须带窗口。
     has_window = "window_start_ns" in data or "window_end_ns" in data
     is_scheduler_latency = metric_type == "scheduler_latency"
     is_block_distribution = metric_type == "block_io_stats" and "histogram" in data
@@ -170,6 +173,7 @@ def _validate_metric(data):
     return Metric(metric_type, timestamp, True, dict(data))
 
 
+# 核对桶布局与样本总数，按同一算法反算分位数检查一致性。
 def _distribution(data, kind):
     if (data.get("unit") != "us" or data.get("latency_kind") != kind or
             data.get("percentile_method") != "bucket_upper_bound_clamped_to_max"):
@@ -195,6 +199,7 @@ def _distribution(data, kind):
     for max_bucket, upper in enumerate(WAKE_BUCKET_UPPER_US):
         if maximum <= upper:
             break
+    # 最大观测值必须落在最后一个有样本的桶里。
     last_nonempty_bucket = 0
     for index, samples in enumerate(histogram):
         if samples:
@@ -210,6 +215,7 @@ def _distribution(data, kind):
             raise MetricParseError("分位数与直方图不一致")
 
 
+# 核对单位、可用标志及窗口，按事件数和真实间隔反算速率。
 def _tcp_rates(data):
     if not isinstance(data.get("rate_valid"), bool) or not isinstance(data.get("reset_available"), bool):
         raise MetricParseError("TCP速率/Reset可用标志必须是布尔值")

@@ -16,7 +16,6 @@ from PyQt5.QtWidgets import QApplication
 
 from dashboard.dashboard import Dashboard
 from dashboard.diagnosis_engine import DiagnosisEngine, DiagnosisResult
-from dashboard.diagnosis_rules import evaluate_rules
 from dashboard.metric_parser import (Metric, MetricParseError, SUPPORTED_TYPES, parse_metric,
                                      WAKE_BUCKET_UPPER_US, histogram_percentile)
 from dashboard.tests.metric_fixtures import io_metric, tcp_metric
@@ -72,6 +71,7 @@ def normal_engine(**config):
     return engine
 
 
+# 按规则名提取状态，方便只断言相关规则。
 def rule_states(result):
     return {item.rule_name: item.status for item in result.rules}
 
@@ -88,6 +88,7 @@ def cpu_window(engine, index, cpu=95, p95=8192, count=100, now=None):
 
 
 class SchedulerLatencyTests(unittest.TestCase):
+    # 拒绝越界阈值、布尔计数与无效配置。
     def test_invalid_rule_configuration(self):
         for config in (dict(cpu_threshold=float("nan")), dict(cpu_threshold=101),
                        dict(latency_p95_us=float("inf")), dict(latency_p95_us="bad"),
@@ -96,6 +97,7 @@ class SchedulerLatencyTests(unittest.TestCase):
             with self.subTest(config=list(config)), self.assertRaises(ValueError):
                 DiagnosisEngine(**config)
 
+    # 重置后清除 CPU 联合异常的连续状态。
     def test_reset_discards_cpu_sustained_state(self):
         engine = normal_engine(cpu_sustain_windows=3)
         for index in (4, 5, 6):
@@ -106,6 +108,7 @@ class SchedulerLatencyTests(unittest.TestCase):
         self.assertEqual(engine._cpu_high_windows, 0)
         self.assertIsNone(engine._cpu_last_window)
 
+    # 对照已知分桶结果，并检查空窗分位数为空。
     def test_known_distribution_and_empty_percentile(self):
         histogram = [0] * 26
         histogram[0], histogram[2], histogram[4] = 10, 8, 2
@@ -115,6 +118,7 @@ class SchedulerLatencyTests(unittest.TestCase):
         empty = latency_metric(count=0)
         self.assertIsNone(empty.data["p95_us"])
 
+    # 核对延迟消息的名称、单位、时间戳以及非法字段。
     def test_metric_name_unit_timestamp_and_invalid_samples(self):
         value = latency_metric(timestamp=123456)
         self.assertEqual((value.type, value.timestamp, value.data["unit"]), ("scheduler_latency", 123456, "us"))
@@ -128,6 +132,7 @@ class SchedulerLatencyTests(unittest.TestCase):
         with self.assertRaises(MetricParseError):
             parse_metric(json.dumps(dict(latency_metric(count=0).data, p95_us=0)))
 
+    # 只有 CPU 高而调度延迟低时不告警。
     def test_high_cpu_without_wait_is_not_competition(self):
         engine = normal_engine()
         rule = cpu_window(engine, 4, cpu=99, p95=8)
@@ -135,6 +140,7 @@ class SchedulerLatencyTests(unittest.TestCase):
         self.assertIn("P95未超过", rule.reason)
         self.assertEqual(cpu_window(engine, 5, cpu=20, p95=8192).status, "NORMAL")
 
+    # 连续三个独立的异常窗口触发，后续正常窗口恢复。
     def test_three_unique_windows_trigger_and_recover(self):
         engine = normal_engine(cpu_sustain_windows=3)
         for index in (4, 5):
@@ -149,6 +155,7 @@ class SchedulerLatencyTests(unittest.TestCase):
         self.assertEqual(recovered.status, "NORMAL")
         self.assertIn("P95未超过阈值/已恢复", recovered.reason)
 
+    # 时间范围不同的样本不能组成联合证据。
     def test_different_windows_are_not_mixed(self):
         engine = normal_engine()
         engine.update(metric("cpu", usage_percent=99), 4)
@@ -159,6 +166,7 @@ class SchedulerLatencyTests(unittest.TestCase):
         engine.update(latency_metric(8192, start=1050000001, end=2050000001), 4)
         self.assertEqual(engine.evaluate(4).rules[0].status, "UNKNOWN")
 
+    # 切断有缺口的连续性，忽略乱序窗口。
     def test_gap_and_out_of_order_do_not_accumulate(self):
         engine = normal_engine(cpu_sustain_windows=3)
         cpu_window(engine, 4)
@@ -169,6 +177,7 @@ class SchedulerLatencyTests(unittest.TestCase):
         self.assertEqual(old.status, "UNKNOWN")
         self.assertIn("乱序", old.reason)
 
+    # 检查几类证据不足时的 UNKNOWN 状态。
     def test_missing_stale_unavailable_and_small_samples_are_unknown(self):
         engine = normal_engine()
         del engine.latest[("scheduler_latency", -1)]
@@ -180,12 +189,14 @@ class SchedulerLatencyTests(unittest.TestCase):
         self.assertEqual(engine.evaluate(6).rules[0].status, "UNKNOWN")
         self.assertEqual(normal_engine().evaluate(9).rules[0].status, "UNKNOWN")
 
+    # 阈值可以覆盖，刚好等于阈值不触发。
     def test_thresholds_are_strict_and_configurable(self):
         engine = normal_engine(cpu_threshold=90, latency_p95_us=5000)
         self.assertEqual(cpu_window(engine, 4, cpu=90).status, "NORMAL")
         self.assertEqual(cpu_window(engine, 5, p95=5000).status, "NORMAL")
         self.assertEqual(cpu_window(engine, 6, p95=5001).status, "WARNING")
 
+    # 旧 CPU 数据缺窗口时无法确认调度竞争。
     def test_legacy_cpu_without_window_cannot_confirm_competition(self):
         engine = normal_engine()
         engine.update(parse_metric('{"type":"cpu","usage_percent":99}'), 4)
@@ -194,6 +205,7 @@ class SchedulerLatencyTests(unittest.TestCase):
 
 
 class ParserTests(unittest.TestCase):
+    # 非法 JSON 或指标类型应报告解析错误。
     def test_abnormal_inputs_are_parse_errors(self):
         lines = [None, 123, {}, "[" * 2000 + "]" * 2000]
         for value in (float("nan"), float("inf"), -float("inf"), -1, True, "12", None, 2 ** 10000):
@@ -202,12 +214,14 @@ class ParserTests(unittest.TestCase):
             with self.subTest(kind=type(line).__name__), self.assertRaises(MetricParseError):
                 parse_metric(line)
 
+    # 检查旧 Block 字段的次数和平均/最大延迟关系。
     def test_block_sample_consistency(self):
         for count, average, maximum in ((0, 1, 2), (0, 0, 2), (1, 3, 2)):
             with self.subTest(count=count, average=average), self.assertRaises(MetricParseError):
                 metric("block_io_stats", io_count=count, avg_latency_us=average, max_latency_us=maximum)
         self.assertTrue(metric("block_io_stats", io_count=0, avg_latency_us=0, max_latency_us=0).available)
 
+    # 坏数据若能定位来源，应附带一条本地失效通知。
     def test_recognized_invalid_sample_has_local_invalidation(self):
         for kind, fields in (("cpu", dict(usage_percent="bad")),
                              ("scheduler_stats", dict(cpu=-1, context_switch_count=-1))):
@@ -217,6 +231,7 @@ class ParserTests(unittest.TestCase):
             self.assertFalse(caught.exception.invalid_metric.available)
             self.assertIn("_validation_error", caught.exception.invalid_metric.data)
 
+    # 为每种协议类型检查至少一条有效样本。
     def test_all_supported_metric_types(self):
         cases = [
             metric("cpu", usage_percent=22.3),
@@ -234,10 +249,12 @@ class ParserTests(unittest.TestCase):
         ]
         self.assertEqual({value.type for value in cases}, SUPPORTED_TYPES)
 
+    # 不可用的消息只需携带公共字段。
     def test_unavailable_needs_no_value_fields(self):
         for name in SUPPORTED_TYPES:
             self.assertFalse(metric(name, available=False, timestamp=123).available)
 
+    # 过滤超范围、类型错误和非有限数值。
     def test_invalid_and_nonfinite_values(self):
         lines = ["bad json", "[]", '{"type":{}}', '{"type":"unknown"}',
                  '{"type":"cpu","usage_percent":NaN}',
@@ -249,6 +266,7 @@ class ParserTests(unittest.TestCase):
             with self.subTest(line=line), self.assertRaises(MetricParseError):
                 parse_metric(line)
 
+    # 大计数保留整数精度，不经过浮点转换。
     def test_u64_counter_precision(self):
         value = 2 ** 64 - 1
         self.assertEqual(metric("scheduler_stats", cpu=-1,
@@ -256,6 +274,7 @@ class ParserTests(unittest.TestCase):
 
 
 class DiagnosisTests(unittest.TestCase):
+    # 各规则都可判断且正常时，总体正常并提供解释。
     def test_all_rules_normal_and_explanation(self):
         result = normal_engine().evaluate(3)
         self.assertEqual(result.status, "NORMAL")
@@ -268,6 +287,7 @@ class DiagnosisTests(unittest.TestCase):
             self.assertTrue(rule.data_quality)
             self.assertEqual(rule.evidence, {})
 
+    # CPU 告警附带实际观测值和阈值。
     def test_cpu_warning_contains_observed_evidence(self):
         engine = normal_engine()
         engine.update(metric("cpu", usage_percent=95), 4)
@@ -281,6 +301,7 @@ class DiagnosisTests(unittest.TestCase):
         self.assertEqual(cpu.thresholds["p95_us_gt"], 5000)
         self.assertEqual(cpu.evidence["observed"]["usage_percent"], 95)
 
+    # 逐个移除必需指标，检查对应规则无法判定。
     def test_missing_each_required_metric_is_unknown(self):
         for kind, name in (("cpu", "CPU竞争异常"), ("scheduler_stats", "CPU竞争异常"),
                            ("scheduler_latency", "CPU竞争异常"),
@@ -293,6 +314,7 @@ class DiagnosisTests(unittest.TestCase):
                 self.assertEqual(rule_states(result)[name], "UNKNOWN")
                 self.assertIn("缺少指标", result.note)
 
+    # 验证到达时间恰好五秒和刚超过五秒的区别。
     def test_five_second_freshness_boundary(self):
         engine = normal_engine()
         self.assertEqual(engine.evaluate(8).status, "NORMAL")
@@ -303,6 +325,7 @@ class DiagnosisTests(unittest.TestCase):
             self.assertFalse(rule.fresh)
             self.assertIn("过期", rule.reason)
 
+    # 用显式不可用消息清除各规则依赖的旧值。
     def test_available_false_invalidates_each_rule(self):
         for kind in ("cpu", "scheduler_stats", "scheduler_latency", "block_io_stats", "tcp_retransmit_stats"):
             with self.subTest(kind=kind):
@@ -313,6 +336,7 @@ class DiagnosisTests(unittest.TestCase):
                 self.assertIn("available=false", result.note)
                 self.assertIsNone(engine.fresh_metric(kind, now=4))
 
+    # 连接重置后，CPU 规则需要重新积累切换基线。
     def test_reset_and_first_samples_need_history(self):
         engine = normal_engine()
         engine.reset()
@@ -329,6 +353,7 @@ class DiagnosisTests(unittest.TestCase):
         engine.update(metric("scheduler_stats", cpu=-1, context_switch_count=100), 3)
         self.assertEqual(engine.evaluate(3).status, "NORMAL")
 
+    # 枚举三条规则的 27 种组合，核对总状态和证据。
     def test_all_27_rule_status_combinations(self):
         # WARNING 优先于 UNKNOWN；只有三条均 NORMAL 才汇总为 NORMAL。
         for states in product(("NORMAL", "WARNING", "UNKNOWN"), repeat=3):
@@ -366,6 +391,7 @@ class DiagnosisTests(unittest.TestCase):
                 if "UNKNOWN" in states:
                     self.assertIn("无法评估", result.note)
 
+    # 绕过 TCP 直接传入坏值也要清理对应来源。
     def test_invalid_direct_values_do_not_crash_or_reuse_old_value(self):
         for value in (None, "bad", {}, [], True, -1, 101, float("nan"), float("inf"),
                       -float("inf"), 2 ** 10000):
@@ -379,6 +405,7 @@ class DiagnosisTests(unittest.TestCase):
             self.assertFalse(engine.update(value, 4))
         self.assertEqual(engine.evaluate(4).status, "UNKNOWN")
 
+    # 切换计数损坏时清空基线并允许重新预热。
     def test_bad_scheduler_resets_baseline_without_poisoning(self):
         engine = normal_engine()
         engine.update(Metric("scheduler_stats", None, True,
@@ -389,6 +416,7 @@ class DiagnosisTests(unittest.TestCase):
         self.assertEqual(engine.evaluate(5).status, "UNKNOWN")
         self.assertEqual(engine.evaluate(5).rules[0].observed["baseline_samples"], 0)
 
+    # 坏的网络或块请求证据对应 UNKNOWN。
     def test_invalid_tcp_and_block_values_are_unknown(self):
         cases = [("tcp_retransmit_stats", dict(cpu=-1, retransmit_count=value))
                  for value in (None, "bad", True, -1, 1.5, float("nan"), float("inf"), 2 ** 64)]
@@ -405,6 +433,7 @@ class DiagnosisTests(unittest.TestCase):
                 self.assertFalse(target.data_valid)
                 self.assertTrue(target.reason)
 
+    # 其他规则过期时保留已确认的告警。
     def test_warning_survives_other_rule_staleness(self):
         engine = normal_engine()
         engine.update(tcp_metric(6,reset_count=2,start=8*10**9,end=9*10**9),10)
@@ -413,6 +442,7 @@ class DiagnosisTests(unittest.TestCase):
         self.assertEqual(tuple(rule.status for rule in result.rules), ("UNKNOWN", "UNKNOWN", "WARNING"))
         self.assertIn("过期", result.note)
 
+    # CPU 首窗未准备好时，其他规则仍可以告警。
     def test_warning_survives_cpu_first_sample(self):
         engine = DiagnosisEngine(network_sustain_windows=1)
         for value in (metric("cpu", usage_percent=95),
@@ -425,6 +455,7 @@ class DiagnosisTests(unittest.TestCase):
         self.assertEqual(result.rules[0].status, "UNKNOWN")
         self.assertIn("样本不足", result.rules[0].reason)
 
+    # 完成量为零的窗口不能作为延迟正常的证据。
     def test_no_completed_io_has_no_latency_evidence(self):
         engine = normal_engine()
         engine.update(metric("block_io_stats", io_count=0, avg_latency_us=0, max_latency_us=0), 4)
@@ -434,6 +465,7 @@ class DiagnosisTests(unittest.TestCase):
         self.assertTrue(result.rules[1].fresh)
         self.assertIn("样本不足", result.rules[1].reason)
 
+    # 单核失效不能覆盖全核样本和全核告警。
     def test_per_cpu_invalid_sample_does_not_clear_total_warning(self):
         engine = normal_engine()
         engine.update(tcp_metric(6,reset_count=2),4)
@@ -442,6 +474,7 @@ class DiagnosisTests(unittest.TestCase):
         engine.update(metric("tcp_retransmit_stats", available=False), 4)
         self.assertEqual(engine.evaluate(4).status, "UNKNOWN")
 
+    # 本机到达时间无效时无法确认数据新鲜。
     def test_invalid_clock_cannot_produce_normal(self):
         for now in (float("nan"), float("inf"), -1, "bad", True, 2 ** 10000):
             with self.subTest(kind=type(now).__name__):
@@ -449,17 +482,7 @@ class DiagnosisTests(unittest.TestCase):
                 self.assertEqual(engine.evaluate(now).status, "UNKNOWN")
                 self.assertFalse(engine.update(metric("cpu", usage_percent=20), now))
 
-    def test_legacy_rule_api_rejects_bad_scalars(self):
-        for value in (None, "bad", {}, [], True, -1, float("nan"), float("inf"), 2 ** 10000):
-            self.assertEqual(evaluate_rules(value, value, value, value, value), [])
-
-    def test_rules_and_strict_boundaries(self):
-        self.assertEqual(evaluate_rules(90, 1000, 100, 10000, 5), [])
-        self.assertEqual(evaluate_rules(95, 1000, 100, 1, 0), [])
-        self.assertEqual(evaluate_rules(95, 2000, 1000, 1, 0), [])
-        titles = {issue.title for issue in evaluate_rules(95, 2500, 500, 10001, 6)}
-        self.assertEqual(titles, {"CPU竞争异常", "存储延迟异常", "网络质量异常"})
-
+    # 检查基线就绪、失效后恢复以及老样本过期。
     def test_baseline_recovery_and_staleness(self):
         engine = DiagnosisEngine(cpu_sustain_windows=1,io_sustain_windows=1,network_sustain_windows=1)
         for now in range(3):
@@ -479,6 +502,7 @@ class DiagnosisTests(unittest.TestCase):
         engine.reset()
         self.assertEqual(engine.latest, {})
 
+    # 全核统计取自 cpu=-1，避免重复累加分核值。
     def test_totals_are_not_double_counted(self):
         engine = DiagnosisEngine()
         for cpu in range(4):
@@ -488,6 +512,7 @@ class DiagnosisTests(unittest.TestCase):
         engine.update(metric("tcp_retransmit_stats", available=False), 1)
         self.assertIsNone(engine.fresh_metric("tcp_retransmit_stats", now=1))
 
+    # 通过有效样本验证总体状态可从异常恢复。
     def test_normal_and_warning_recovery(self):
         engine = DiagnosisEngine(network_sustain_windows=1,recovery_windows=1)
         for now in range(4):
@@ -505,6 +530,7 @@ class DiagnosisTests(unittest.TestCase):
 
 
 class TcpGuiTests(unittest.TestCase):
+    # 每个用例启动一个使用随机空闲端口的 Dashboard。
     def setUp(self):
         self.window = Dashboard("127.0.0.1", 0)
         self.window.show()
@@ -512,12 +538,14 @@ class TcpGuiTests(unittest.TestCase):
         self.assertTrue(wait_for(lambda: self.window.server.bound_port is not None))
         self.address = ("127.0.0.1", self.window.server.bound_port)
 
+    # 关闭窗口并等待接收线程结束，再处理剩余 Qt 事件。
     def _close(self):
         self.window.close()
         self.window.server.stop()
         self.assertTrue(self.window.server.wait(1500))
         APP.processEvents()
 
+    # 在真实 socket 上验证分包、粘包、坏行及断连重接。
     def test_split_coalesced_bad_lines_reconnect_and_gui_values(self):
         with socket.create_connection(self.address) as client:
             client.sendall(b'{"type":"cpu","usage_')
@@ -558,12 +586,14 @@ class TcpGuiTests(unittest.TestCase):
             self.assertIn("5.00%", self.window.cpu_widget.usage_label.text())
             self.assertEqual(self.window.diagnosis_widget.status_label.text(), "UNKNOWN")
 
+    # 启动时显示未知，也支持旧结果结构。
     def test_initial_state_and_legacy_result_rendering(self):
         self.assertEqual(self.window.diagnosis_widget.status_label.text(), "UNKNOWN")
         self.window.diagnosis_widget.update_result(DiagnosisResult("UNKNOWN", [], "等待有效数据"))
         self.assertIn("#64748b", self.window.diagnosis_widget.status_label.styleSheet())
         self.assertEqual(self.window.diagnosis_widget.details.toPlainText(), "等待有效数据")
 
+    # 坏行使旧正常样本失效，连接仍能接收后续消息。
     def test_bad_numeric_sample_invalidates_normal_without_killing_receiver(self):
         with socket.create_connection(self.address) as client:
             lines = []
@@ -589,6 +619,7 @@ class TcpGuiTests(unittest.TestCase):
             self.assertTrue(wait_for(lambda: self.window.diagnosis_widget.status_label.text() == "NORMAL"))
             self.assertIn("阈值", self.window.diagnosis_widget.details.toPlainText())
 
+    # 核对延迟字段的微秒单位、无样本和过期显示。
     def test_latency_display_empty_stale_and_units(self):
         self.window.on_metrics([latency_metric(8192)])
         self.assertEqual(self.window.ebpf_widget.latency_count.text(), "100")
@@ -600,6 +631,7 @@ class TcpGuiTests(unittest.TestCase):
         self.window.refresh()
         self.assertEqual(self.window.ebpf_widget.latency_p95.text(), "无有效数据")
 
+    # 复杂非法 JSON 和直接传入的坏对象不会中断 GUI。
     def test_deep_json_and_direct_bad_object_do_not_crash_gui(self):
         self.window.on_metrics([Metric("cpu", None, True, dict(usage_percent=float("inf"))), None])
         self.assertEqual(self.window.diagnosis_widget.status_label.text(), "UNKNOWN")
@@ -610,16 +642,19 @@ class TcpGuiTests(unittest.TestCase):
                                     "12.00%" in self.window.cpu_widget.usage_label.text()))
             self.assertTrue(self.window.server.isRunning())
 
+    # 空闲等待连接时也能关闭接收线程。
     def test_close_idle_and_connected(self):
         self.window.close()
         self.assertFalse(self.window.server.isRunning())
 
+    # 客户端仍连接时也能关闭 Dashboard。
     def test_close_with_active_client(self):
         with socket.create_connection(self.address):
             self.assertTrue(wait_for(lambda: "已连接" in self.window.connection_label.text()))
             self.window.close()
             self.assertFalse(self.window.server.isRunning())
 
+    # 超长残行断开该客户端，监听端仍可接收新连接。
     def test_oversized_partial_line_disconnects_then_accepts(self):
         with socket.create_connection(self.address) as client:
             client.sendall(b'x' * (self.window.server.MAX_LINE_BYTES + 1))
@@ -629,6 +664,7 @@ class TcpGuiTests(unittest.TestCase):
             client.sendall(b'{"type":"cpu","usage_percent":8}\r\n\n')
             self.assertTrue(wait_for(lambda: self.window.received_count == 1))
 
+    # 端口已使用时向界面报告绑定失败。
     def test_port_conflict_is_reported(self):
         other = Dashboard(*self.address)
         try:
@@ -636,6 +672,7 @@ class TcpGuiTests(unittest.TestCase):
         finally:
             other.close()
 
+    # 曲线滑出旧样本，当前数字到期后显示不可用。
     def test_plot_time_window_and_stale_display(self):
         widget = self.window.cpu_widget
         widget.update_metric(metric("cpu", usage_percent=30), 1)

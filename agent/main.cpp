@@ -24,9 +24,10 @@
 
 namespace
 {
-// signal handler 不能调用复杂 C++ 逻辑，只向 eventfd 写入一个退出事件。
+// EventLoop 提供的退出 fd，-1 表示没有可写入的退出通道。
 volatile sig_atomic_t stop_event_fd = -1;
 
+// 只向 eventfd 写入 8 字节计数，唤醒主线程清理资源。
 void handle_shutdown_signal(int)
 {
     const int fd = static_cast<int>(stop_event_fd);
@@ -38,9 +39,9 @@ void handle_shutdown_signal(int)
     write(fd, &value, sizeof(value));
 }
 
+// 注册 SIGINT 和 SIGTERM 的退出处理器，失败时抛出异常。
 void install_shutdown_handlers()
 {
-    // SIGINT（Ctrl+C）和 SIGTERM 共用同一条 EventLoop 退出路径。
     struct sigaction action {};
     action.sa_handler = handle_shutdown_signal;
     sigemptyset(&action.sa_mask);
@@ -56,12 +57,14 @@ struct Options
     // 是否在基础系统指标之外采集指定进程。
     bool show_process{false};
     bool block_tcp{true}; // 专用于新增Block/TCP组合的短时开销对照。
+    // 目标进程的 Linux PID，仅 show_process 为 true 时参与采集。
     pid_t pid{0};
 };
 
+// 解析命令行参数，返回是否成功解析。
 bool parse_options(int argc, char* argv[], Options& options)
 {
-    // 当前 CLI 有意保持简单：无参数，或严格的 --pid PID 形式。
+    // 无参数使用默认模式。也可单独指定 --pid PID，或用 --no-block-tcp 关闭两类 BPF 模块。
     if (argc == 1) {
         return true;
     }
@@ -71,6 +74,7 @@ bool parse_options(int argc, char* argv[], Options& options)
         return false;
     }
 
+    // end 指向 strtol 停止解析的位置，用来拒绝空字符串和带额外字符的 PID。
     char* end = nullptr;
     errno = 0;
     const long parsed_pid = std::strtol(argv[2], &end, 10);
@@ -86,9 +90,9 @@ bool parse_options(int argc, char* argv[], Options& options)
 
 } // namespace
 
+// 启动采集和上报循环，正常退出时排空队列。参数或运行错误返回 1。
 int main(int argc, char* argv[])
 {
-    // 主线程拥有 EventLoop、采集器、队列和发布器，按秒顺序执行一个周期。
     Options options;
     if (!parse_options(argc, argv, options)) {
         std::cerr << "Usage: " << argv[0] << " [--pid PID | --no-block-tcp]" << std::endl;
@@ -100,7 +104,7 @@ int main(int argc, char* argv[])
     CollectorManager collector_manager(metric_queue, options.pid, options.show_process);
     TcpMetricPublisher metric_publisher(LINUX_OBSERVER_TCP_SERVER_HOST,
                                         LINUX_OBSERVER_TCP_SERVER_PORT);
-    MetricsAggregator aggregator(metric_queue, &metric_publisher);
+    MetricsAggregator aggregator(metric_queue, metric_publisher);
 
     try {
         EventLoop event_loop;
@@ -121,25 +125,27 @@ int main(int argc, char* argv[])
         } catch (const std::exception& exception) {
             std::cerr << "Scheduler eBPF disabled: " << exception.what() << std::endl;
         }
-        try {
-            if(options.block_tcp) tcp_retransmit_bpf.start(LINUX_OBSERVER_TCP_RETRANSMIT_BPF_OBJECT_PATH);
-            else throw std::runtime_error("disabled for Block/TCP control run");
-            tcp_retransmit_bpf_started = true;
-            std::cout << "TCP retransmit eBPF attached to "
-                         "tracepoint/tcp/tcp_retransmit_skb"
-                      << std::endl;
-        } catch (const std::exception& exception) {
-            std::cerr << "TCP retransmit eBPF disabled: " << exception.what() << std::endl;
-        }
-        try {
-            if(options.block_tcp) block_io_bpf.start(LINUX_OBSERVER_BLOCK_IO_BPF_OBJECT_PATH);
-            else throw std::runtime_error("disabled for Block/TCP control run");
-            block_io_bpf_started = true;
-            std::cout << "Block IO eBPF attached to block_rq_issue/block_rq_complete"
-                         " (raw request identity + partial completion + requeue/merge)"
-                      << std::endl;
-        } catch (const std::exception& exception) {
-            std::cerr << "Block IO eBPF disabled: " << exception.what() << std::endl;
+        if (options.block_tcp) {
+            try {
+                tcp_retransmit_bpf.start(LINUX_OBSERVER_TCP_RETRANSMIT_BPF_OBJECT_PATH);
+                tcp_retransmit_bpf_started = true;
+                std::cout << "TCP retransmit eBPF attached to tracepoint/tcp/tcp_retransmit_skb"
+                          << std::endl;
+            } catch (const std::exception& exception) {
+                std::cerr << "TCP retransmit eBPF disabled: " << exception.what() << std::endl;
+            }
+            try {
+                block_io_bpf.start(LINUX_OBSERVER_BLOCK_IO_BPF_OBJECT_PATH);
+                block_io_bpf_started = true;
+                std::cout << "Block IO eBPF attached to block_rq_issue/block_rq_complete"
+                             " (raw request identity + partial completion + requeue/merge)"
+                          << std::endl;
+            } catch (const std::exception& exception) {
+                std::cerr << "Block IO eBPF disabled: " << exception.what() << std::endl;
+            }
+        } else {
+            std::cerr << "TCP retransmit eBPF disabled: disabled for Block/TCP control run\n"
+                         "Block IO eBPF disabled: disabled for Block/TCP control run" << std::endl;
         }
 
         // 安装 handler 前先发布 eventfd，确保信号可以唤醒阻塞的 epoll_wait。
@@ -149,7 +155,8 @@ int main(int argc, char* argv[])
         collector_manager.prime_cpu_sample();
         event_loop.run([&]() {
             // timerfd 每次到期执行一次完整的采集→入队→聚合/发送流程。
-            collector_manager.collect();
+            // timer_callback()函数内容
+            collector_manager.collect();//proc指标
             if (scheduler_bpf_started) {
                 scheduler_bpf.collect();
             }
@@ -163,8 +170,10 @@ int main(int argc, char* argv[])
             aggregator.flush();
         });
 
-        metric_queue.shutdown();
+        // 收到 SIGINT/SIGTERM 后，采集已停止，发送队列里剩余的指标。
+        stop_event_fd = -1;
         aggregator.flush();
+        //打印各 eBPF 模块的内部统计
         if (scheduler_bpf_started) {
             std::cout << "Scheduler eBPF stats: dropped_metrics="
                       << scheduler_bpf.dropped_metric_count()
@@ -203,9 +212,7 @@ int main(int argc, char* argv[])
                   << metric_publisher.tcp_connect_failed_count()
                   << ", send_failed=" << metric_publisher.tcp_send_failed_count()
                   << std::endl;
-        stop_event_fd = -1;
     } catch (const std::exception& exception) {
-        metric_queue.shutdown();
         stop_event_fd = -1;
         std::cerr << "observer failed: " << exception.what() << std::endl;
         return 1;

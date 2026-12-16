@@ -20,6 +20,7 @@ from dashboard.diagnosis_engine import DiagnosisEngine
 from dashboard.metric_parser import parse_metric,MetricParseError,histogram_percentile
 
 
+# 合并同阶段的各窗口直方图，用总样本数计算加权均值和分位数。
 def distribution(values):
     hist=[sum(item["histogram"][i] for item in values) for i in range(26)]
     count=sum(hist)
@@ -32,6 +33,7 @@ def distribution(values):
                 last_diagnostics=values[-1].get("diagnostics_cumulative") if values else None)
 
 
+# 启动板端负载，在本机接收指标，按阶段保存原始采样、诊断与汇总。
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host",required=True)
@@ -57,6 +59,7 @@ def main():
     (output/"invocation.json").write_text(json.dumps(vars(args),ensure_ascii=False,indent=2))
     ssh=["ssh","-o","BatchMode=yes","-o","ConnectTimeout=5","-o","StrictHostKeyChecking=yes",args.host]
     remote_dir=shlex.quote(args.remote_dir)
+    # 记录本脚本启动的 SSH 进程、远端 PID、可执行文件和日志名称。
     processes=[]
     summaries={}
     engine=DiagnosisEngine()
@@ -73,6 +76,7 @@ def main():
         if fs in ("tmpfs","ramfs") or int(free)<512*1024:
             raise RuntimeError("IO测试必须位于空间足够的真实块设备文件系统")
 
+    # 启动一条远端命令，记录真实 PID 和预期可执行文件，供结束时核对。
     def launch(command,expected_exe,label):
         process=subprocess.Popen(ssh+["cd {} && echo $$ && exec {}".format(remote_dir,command)],
                                  stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
@@ -81,10 +85,12 @@ def main():
         processes.append((process,int(pid),expected_exe,label))
         return process,int(pid)
 
+    # 读取 Agent 的 CPU ticks、内存、线程数和板端 uptime，供阶段前后比较。
     def snapshot(pid):
         result=subprocess.check_output(ssh+[
             "cat /proc/{}/stat; grep -E 'VmRSS|Threads' /proc/{}/status; cat /proc/uptime".format(pid,pid)],timeout=8).decode().splitlines()
         auxv=subprocess.check_output(ssh+["cat /proc/{}/auxv".format(pid)],timeout=8)
+        # auxv 的键 17 是 AT_CLKTCK，表示每秒时钟 tick 数。
         hz=dict(struct.iter_unpack("<QQ",auxv))[17]
         fields=result[0].rsplit(")",1)[1].split()
         return dict(ticks=int(fields[11])+int(fields[12]),rss_kib=int(result[1].split()[1]),
@@ -178,6 +184,7 @@ def main():
     finally:
         if client: client.close()
         for process,pid,exe,label in reversed(processes):
+            # 仅当远端 PID 的可执行文件仍匹配时发送指定信号。
             def stop(signal):
                 subprocess.run(ssh+["test \"$(readlink /proc/{}/exe)\" != {} || kill -{} {}".format(
                     pid,shlex.quote(exe),signal,pid)],timeout=8,check=False)

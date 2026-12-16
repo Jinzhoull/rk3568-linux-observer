@@ -27,6 +27,7 @@ except ImportError:
 
 
 class Dashboard(QMainWindow):
+    # 创建诊断引擎、指标卡片和接收线程，并接好 GUI 刷新信号。
     def __init__(self, host="0.0.0.0", port=5000, diagnosis_options=None):
         super().__init__()
         self.setWindowTitle("RK3568 Linux Performance Diagnostic System")
@@ -109,6 +110,7 @@ class Dashboard(QMainWindow):
         self.server.start()
 
     @pyqtSlot(object)
+    # 在 GUI 线程接收一个批次。通过引擎校验的样本才进入控件。
     def on_metrics(self, metrics):
         now = time.monotonic()
         for metric in metrics:
@@ -130,6 +132,7 @@ class Dashboard(QMainWindow):
         self.refresh()
 
     @pyqtSlot(bool, str)
+    # 更新连接状态，并清除上一连接的指标和诊断历史。
     def on_connection(self, connected, message):
         self.connection_label.setText(message)
         self.connection_label.setStyleSheet("color: {};".format("#a7f3d0" if connected else "#cbd5e1"))
@@ -145,10 +148,12 @@ class Dashboard(QMainWindow):
         self.diagnosis_widget.update_result(self.engine.evaluate())
 
     @pyqtSlot(str)
+    # 将接收线程报告的错误显示在状态栏。
     def on_error(self, message):
         # 错误持续保留在状态栏，断线状态更新不会把原因覆盖掉。
         self.statusBar().showMessage(message)
 
+    # 按本机单调时间检查各项数据，清除过期显示后重算诊断。
     def refresh(self):
         now = time.monotonic()
         self.cpu_widget.refresh(now)

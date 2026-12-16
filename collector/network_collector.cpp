@@ -23,6 +23,7 @@ std::string trim(const std::string& value)
 }
 } // namespace
 
+// 扫描 /proc/net/dev，读到 EOF 时替换接口列表。收发字段是累计计数，接口无活动时也可出现零值。
 void NetworkCollector::collect()
 {
     // 每个接口一行，冒号左侧是名称，右侧依次为接收和发送统计字段。
@@ -40,6 +41,7 @@ void NetworkCollector::collect()
         metrics.interface_name = trim(line.substr(0, separator));
 
         std::istringstream line_stream(line.substr(separator + 1));
+        // 这些临时变量接住不对外上报的列，保证后续 TX 字节数和包数在正确位置。
         unsigned long long receive_errors = 0;
         unsigned long long receive_dropped = 0;
         unsigned long long receive_fifo = 0;
@@ -73,11 +75,13 @@ void NetworkCollector::collect()
     valid_ = true;
 }
 
+// 借用最新接口快照，接口按文件中的顺序保存。
 const std::vector<NetworkInterfaceMetrics>& NetworkCollector::metrics() const
 {
     return metrics_;
 }
 
+// 最近一次扫描正常到达 EOF 时返回 true，供 Manager 设置消息的 available 标志。
 bool NetworkCollector::is_valid() const
 {
     return valid_;

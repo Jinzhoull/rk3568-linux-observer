@@ -25,6 +25,7 @@ def prepare_qt_runtime():
         ctypes.CDLL(str(local_library), mode=ctypes.RTLD_GLOBAL)
 
 
+# 解析监听参数与诊断阈值，启动 Qt 事件循环并返回退出码。
 def main():
     parser = argparse.ArgumentParser(description="RK3568性能诊断Dashboard（阈值为待校准初始值）")
     parser.add_argument("--host", default="0.0.0.0")

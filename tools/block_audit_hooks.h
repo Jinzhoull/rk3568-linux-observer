@@ -15,11 +15,15 @@ struct bpf_map_def SEC("maps") aud_finals = {
 struct bpf_map_def SEC("maps") aud_errors = {
     .type=BPF_MAP_TYPE_ARRAY,.key_size=4,.value_size=8,.max_entries=1,
 };
+// 新请求发出时删除同指针上旧的完成标记。
 static __always_inline void audit_issue(__u64 rq) { bpf_map_delete_elem(&aud_finals,&rq); }
+// 保存刚完成的请求指针和时间，供后续识别重复完成。
 static __always_inline void audit_final(__u64 rq,__u64 now) {
     bpf_map_update_elem(&aud_finals,&rq,&now,BPF_ANY);
 }
+// 按调用栈、请求字段和是否已完成聚合这次未匹配事件。
 static __always_inline void audit_miss(struct bpf_raw_tracepoint_args* ctx,__u64 rq) {
+    // key 是聚合维度，值为该组次数。初始化为零也清除了填充字节。
     struct block_audit_key key={};
     __u64 disk=0; __u32 flags=0,zero=0;
     key.stack_id=bpf_get_stackid(ctx,&aud_stacks,0);

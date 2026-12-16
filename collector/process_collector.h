@@ -11,8 +11,10 @@
 struct ProcessMetrics
 {
     pid_t pid{0};
+    // cpu_time_ticks 为 utime+stime，cpu_time_seconds 为同一累计时间转换后的秒值。
     unsigned long long cpu_time_ticks{0};
     double cpu_time_seconds{0.0};
+    // RSS 为当前驻留物理内存，单位 KiB。thread_count 为当前线程数。
     unsigned long long rss_kb{0};
     long thread_count{0};
 };

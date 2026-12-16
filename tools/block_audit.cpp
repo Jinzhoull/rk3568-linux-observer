@@ -14,7 +14,9 @@
 extern "C" int bpf_map_lookup_elem(int,const void*,void*);
 extern "C" int bpf_map_get_next_key(int,const void*,void*);
 static volatile sig_atomic_t stopped;
+// 通知审查循环提前结束。
 static void stop(int) { stopped=1; }
+// 加载临时审查探针，限时采样后卸载并按原因输出聚合计数。
 int main(int argc,char** argv) {
     if(argc!=3) return 2;
     int seconds=std::atoi(argv[2]); if(seconds<1||seconds>60) return 2;

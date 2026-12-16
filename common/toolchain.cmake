@@ -36,6 +36,7 @@ if(NOT IS_DIRECTORY "${RK3568_SYSROOT}")
     message(FATAL_ERROR "RK3568 sysroot not found: ${RK3568_SYSROOT}")
 endif()
 
+# 库和头文件从目标 sysroot 查找，clang 等构建程序则从宿主机查找。
 set(CMAKE_SYSROOT "${RK3568_SYSROOT}")
 set(CMAKE_FIND_ROOT_PATH "${CMAKE_SYSROOT}")
 set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)

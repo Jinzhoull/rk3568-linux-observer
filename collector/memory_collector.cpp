@@ -6,6 +6,7 @@
 #include <fstream>
 #include <string>
 
+// 按字段名提取总量、可用量和空闲量。当前实现以总量非零作为提交本次快照的条件。
 void MemoryCollector::collect()
 {
     // meminfo 每行格式为“字段: 数值 单位”；只提取项目关心的三个字段。
@@ -34,11 +35,13 @@ void MemoryCollector::collect()
     valid_ = true;
 }
 
+// 返回采集器持有的最近快照引用。
 const MemoryMetrics& MemoryCollector::metrics() const
 {
     return metrics_;
 }
 
+// 本次采集读到非零 MemTotal 时返回 true。
 bool MemoryCollector::is_valid() const
 {
     return valid_;

@@ -15,6 +15,7 @@ from dashboard.diagnosis_engine import DiagnosisEngine
 from dashboard.metric_parser import parse_metric
 
 
+# 按原始接收顺序回放 JSONL，输出诊断状态统计，并按参数保存 GUI 截图。
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('input',type=pathlib.Path)
@@ -55,6 +56,7 @@ def main():
             window.refresh_timer.stop()  # 回放只随原始批次推进，避免额外刷新消费瞬时恢复说明。
             displayed=[None]
             original_render=window.diagnosis_widget.update_result
+            # 留存界面刚使用的规则结果，供截图对应的证据文件复用。
             def capture_render(result):
                 displayed[0]=result
                 original_render(result)

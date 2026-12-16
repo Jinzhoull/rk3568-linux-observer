@@ -17,11 +17,13 @@ namespace
 // receiver 使用信号标志让 accept/recv 循环在 Ctrl+C 后自然返回。
 volatile sig_atomic_t stop_requested = 0;
 
+// 只设置退出标志，accept/recv 循环在回到用户态后检查。
 void handle_shutdown_signal(int)
 {
     stop_requested = 1;
 }
 
+// 逐个尝试监听地址。成功返回监听 fd，全部失败返回 -1。
 int create_listen_socket(const char* port)
 {
     // 通过 getaddrinfo 同时兼容 IPv4/IPv6，并允许端口由命令行指定。
@@ -55,6 +57,7 @@ int create_listen_socket(const char* port)
     return listen_fd;
 }
 
+// 打印一个连接中的完整 JSON 行。pending 保留尚未收齐的字节，断连时一起丢弃。
 void receive_client(int client_fd)
 {
     // TCP 没有消息边界，因此先累积字节，再按换行拆出完整 JSON。
@@ -83,6 +86,7 @@ void receive_client(int client_fd)
 }
 } // namespace
 
+// 监听指定端口，依次接待 Agent。每个连接结束后关闭对应 fd，再继续等待。
 int main(int argc, char* argv[])
 {
     // 这是一个轻量调试接收端：每次只服务一个 Agent 连接并打印原始 JSON。
