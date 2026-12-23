@@ -65,10 +65,12 @@ SchedulerBpf::~SchedulerBpf()
 void SchedulerBpf::start(const std::string& object_path)
 {
     // 启动顺序是 open → load → attach → 查找 map → 建立快照基线。
+    // 防重复启动
     if (object_ != nullptr) {
         throw std::logic_error("Scheduler eBPF loader has already been started");
     }
 
+    //提高内存上限，防止加载map报错
     raise_memlock_limit();
 
     object_ = bpf_object__open_file(object_path.c_str(), nullptr);
@@ -87,6 +89,7 @@ void SchedulerBpf::start(const std::string& object_path)
         throw libbpf_error("Unable to load scheduler BPF object", result);
     }
 
+    // 找到 sched_switch 程序并挂载到 tracepoint/sched/sched_switch。
     bpf_program* program =
         bpf_object__find_program_by_name(object_, "handle_sched_switch");
     if (program == nullptr) {
@@ -117,6 +120,7 @@ void SchedulerBpf::start(const std::string& object_path)
         throw std::runtime_error("Unable to determine possible CPU count");
     }
 
+    //4 个 wake 相关 map + 3 个 tracepoint
     previous_counts_.assign(static_cast<std::size_t>(possible_cpu_count), 0);
     epoch_fd_ = bpf_object__find_map_fd_by_name(object_, "wake_epoch");
     hist_fd_ = bpf_object__find_map_fd_by_name(object_, "wake_histograms");
@@ -156,6 +160,7 @@ bool SchedulerBpf::collect()
         return false;
     }
 
+    // 读取所有 CPU 的累计切换值
     std::vector<std::uint64_t> current_counts;
     if (!read_counts(current_counts)) {
         return false;

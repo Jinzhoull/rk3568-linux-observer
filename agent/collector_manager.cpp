@@ -33,7 +33,7 @@ void CollectorManager::prime_cpu_sample()
     if (cpu_collector_.is_valid()) previous_cpu_ns_ = monotonic_ns();
 }
 
-// 采集一轮系统指标并分别入队。读取失败也会发送 available=false，让接收端及时失效旧值。
+// 采集一轮系统指标并分别入队。 CPU、内存、磁盘和网络
 void CollectorManager::collect()
 {
     // 各 Collector 自己负责读取和解析数据，Manager 只负责编排与封装。
@@ -54,6 +54,7 @@ void CollectorManager::collect()
     metric_queue_.push({MetricType::Disk, disk_collector_.metrics(), disk_collector_.is_valid()});
     metric_queue_.push({MetricType::Network, network_collector_.metrics(), network_collector_.is_valid()});
 
+    //是否采集指定PID指标
     if (collect_process_) {
         process_collector_.collect();
         metric_queue_.push({MetricType::Process,

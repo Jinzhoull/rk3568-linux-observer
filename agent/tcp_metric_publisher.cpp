@@ -321,7 +321,7 @@ bool TcpMetricPublisher::publish(const std::vector<Metric>& metrics)
 // 复用已有连接，或依次尝试 getaddrinfo 返回的地址候选项。
 bool TcpMetricPublisher::connect_if_needed()
 {
-    // 断线后下一批数据会重新解析地址并尝试连接，实现自动恢复。
+    // 已有连接直接复用
     if (socket_fd_ != -1) {
         return true;
     }
@@ -347,11 +347,12 @@ bool TcpMetricPublisher::connect_if_needed()
         }
 
         const int connect_result = connect(fd, address->ai_addr, address->ai_addrlen);
+        //立即连接成功        
         if (connect_result == 0) {
             socket_fd_ = fd;
             break;
         }
-
+        //连接进行中，需等待
         if (connect_result == -1 && errno == EINPROGRESS &&
             wait_for_socket_event(fd, POLLOUT, socket_timeout_ms)) {
             // 可写就绪后再读取 SO_ERROR；值为 0 才把这个 fd 保存为已连接。

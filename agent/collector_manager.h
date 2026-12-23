@@ -34,7 +34,7 @@ private:
     DiskCollector disk_collector_;
     NetworkCollector network_collector_;
     ProcessCollector process_collector_;
-    bool collect_process_{false};
+    bool collect_process_{false};// 是否采集指定 PID 的进程指标
     // 首次成功采样前，previous_cpu_ns_ 为 0。此后它保存用于下次 CPU 差分的基线时间（纳秒）。
     std::uint64_t previous_cpu_ns_{0};
 };

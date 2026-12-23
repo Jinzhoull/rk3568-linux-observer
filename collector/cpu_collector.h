@@ -26,9 +26,7 @@ struct CpuMetrics
     bool interval_valid{false};
 };
 
-// 采样差分共用入口，便于原生测试覆盖计数回退和零间隔；首次样本不调用。
-// current 与 previous 都是累计读数。计数回退、求和溢出或总增量为零时返回 false。
-// 成功时把两个百分比和有效标记写回 current，累计字段保持原值。
+// 计算两次 CPU 累计计数的增量，并更新使用率。返回 false 表示数据异常，无法计算。
 inline bool cpu_interval(CpuMetrics& current,const CpuMetrics& previous)
 {
     // a/b 索引一一对应，索引 3 是 idle，索引 4 是 iowait。

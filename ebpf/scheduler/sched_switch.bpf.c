@@ -105,7 +105,7 @@ int handle_sched_exit(struct exit_context *ctx)
 }
 
 /*
- * 每个可能 CPU 一份上下文切换累计计数。
+ * 每个CPU累计上下文切换次数。
  * 用户态每秒读取所有槽位，计算与上一快照的差值。
  */
 struct bpf_map_def SEC("maps") switch_counts = {
